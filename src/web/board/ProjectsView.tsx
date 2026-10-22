@@ -1,7 +1,7 @@
 // プロジェクト（design 7-14・2026-10-20 本人要望）: 子を持つ親（プロジェクト・シリーズ）の一覧。
 // いちばん上の親ごとに1枚のカードで、締切（無ければ工程の締切）の近い順。
-// カードは タイトル・1行の情報・ゲージ の3段で高さをそろえる（2026-10-22 本人要望。工程の中身はシリーズの図で）。
-// タイトルでシリーズの図へ、番号で詳細へ。
+// カードは タイトル・1行の情報・ゲージ・次の工程 の4段で高さをそろえる（2026-10-22 本人要望。工程の中身はシリーズの図で）。
+// タイトルでシリーズの図へ、番号で詳細へ、「次」の工程の名前でその工程の詳細へ。
 
 import { useNavigate } from 'react-router';
 import { diffDays } from '../../shared/dates.ts';
@@ -87,6 +87,27 @@ function ProjectCard({ node, today, categories }: { node: ProjectNode } & Omit<P
           {done}/{total}
         </span>
         {node.finished && <CloseButton task={t} />}
+      </div>
+
+      <div className="mt-1 flex h-4 items-center gap-1 whitespace-nowrap text-xs">
+        {node.finished ? (
+          <span className="text-emerald-600 dark:text-emerald-400">工程が全部済んだ</span>
+        ) : node.next[0] ? (
+          <>
+            <span className="shrink-0 text-zinc-500">次:</span>
+            <button
+              type="button"
+              onClick={() => openTask(node.next[0]!.id)}
+              className="min-w-0 truncate text-indigo-600 hover:underline dark:text-indigo-400"
+              title={node.next[0].title}
+            >
+              {node.next[0].title}
+            </button>
+            {node.next.length > 1 && <span className="shrink-0 text-zinc-400">ほか{node.next.length - 1}</span>}
+          </>
+        ) : (
+          <span className="truncate text-zinc-400">次: いま手を付けられる工程はない（待っている）</span>
+        )}
       </div>
     </section>
   );

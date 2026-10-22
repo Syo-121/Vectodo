@@ -221,6 +221,7 @@ describe('プロジェクト一覧（design 7-14）', () => {
       ['開発', '2026-11-20'],
       ['雑多', null],
     ]);
+    expect(list.find((p) => p.task.id === dev.id)!.next.map((t) => t.title)).toEqual(['設計']);
     expect(list.find((p) => p.task.id === done.id)!.finished).toBe(true);
   });
 });
