@@ -9,7 +9,7 @@ import { api, useAllTasks, useCategories, useSettings, useWrite, type AllParams 
 import { DayView } from '../board/DayView.tsx';
 import { KanbanView, AXES } from '../board/KanbanView.tsx';
 import { BottleneckView, MatrixView, PlanView, ReviewView } from '../board/ListViews.tsx';
-import { moveDoDate, planQueue, bottlenecks, projectTree, type Axis } from '../board/logic.ts';
+import { moveDoDate, planQueue, bottlenecks, projectList, type Axis } from '../board/logic.ts';
 import { MonthView } from '../board/MonthView.tsx';
 import { ProjectsView } from '../board/ProjectsView.tsx';
 import { SeriesView } from '../board/SeriesView.tsx';
@@ -109,8 +109,8 @@ export function BoardPage() {
   const listed = showFar ? action.shown : near;
   const planned = listed.filter((t) => !hiddenFromPlan(t, categories));
   const horizonView = view === 'kanban' || view === 'matrix' || view === 'plan';
-  // プロジェクト（design 7-14）: 子を持つ親の木。絞り込みはいちばん上の親に当てる
-  const allProjects = view === 'projects' ? projectTree(all) : [];
+  // プロジェクト（design 7-14）: いちばん上の親の一覧。絞り込みはその親に当てる
+  const allProjects = view === 'projects' ? projectList(all) : [];
   const projects = allProjects.filter((p) => applyFilter([p.task], filter, today).length > 0);
   const activeCats = cats.filter((c) => !c.archived);
   // カテゴリで絞っているときは、カンバンのカテゴリ列も選んだものだけにする

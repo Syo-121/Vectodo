@@ -3,7 +3,7 @@ import { rankNext } from '../src/shared/next.ts';
 import { askToClose, forAction, forCalendar, isContainer, nextSteps } from '../src/shared/series.ts';
 import type { Task } from '../src/shared/types.ts';
 import { taskLine } from '../src/server/format.ts';
-import { projectTree } from '../src/web/board/logic.ts';
+import { projectList } from '../src/web/board/logic.ts';
 import { setup } from './helpers.ts';
 
 const TODAY = '2026-10-20';
@@ -197,12 +197,13 @@ describe('今日の画面と MCP（design 4-3）', () => {
 });
 
 describe('プロジェクト一覧（design 7-14）', () => {
-  it('いちばん上の親ごとの木・締切（無ければ工程の締切）の近い順・締切なしは後ろ', () => {
+  it('いちばん上の親だけ・締切（無ければ孫までの工程の締切）の近い順・締切なしは後ろ', () => {
     const { tasks } = setup(TODAY);
     const dev = tasks.create({ title: '開発' });
     const feat = tasks.create({ title: '機能A', parentId: dev.id });
-    const design = tasks.create({ title: '設計', parentId: feat.id });
+    const design = tasks.create({ title: '設計', parentId: feat.id, dueDate: '2026-11-20' });
     tasks.create({ title: '実装', parentId: feat.id, dependsOn: [design.id] });
+    tasks.create({ title: 'メモ', parentId: tasks.create({ title: '雑多' }).id });
     const blog = tasks.create({ title: 'ブログ', dueDate: '2026-11-01' });
     tasks.create({ title: 'ネタ', parentId: blog.id });
     const flu = tasks.create({ title: '予防接種' });
@@ -212,17 +213,14 @@ describe('プロジェクト一覧（design 7-14）', () => {
     tasks.update(paper.id, { status: 'done' });
     tasks.create({ title: '単発' });
 
-    const tree = projectTree(tasks.all());
-    expect(tree.map((p) => [p.task.title, p.nextDue])).toEqual([
+    const list = projectList(tasks.all());
+    expect(list.map((p) => [p.task.title, p.nextDue])).toEqual([
       ['予防接種', '2026-10-28'],
       ['申請', '2026-10-30'],
       ['ブログ', '2026-11-01'],
-      ['開発', null],
+      ['開発', '2026-11-20'],
+      ['雑多', null],
     ]);
-    const devNode = tree.find((p) => p.task.id === dev.id)!;
-    expect(devNode.subs.map((s) => s.task.title)).toEqual(['機能A']);
-    expect(devNode.next.map((t) => t.title)).toEqual(['設計']);
-    expect(devNode.subs[0]!.waiting).toBe(1);
-    expect(tree.find((p) => p.task.id === done.id)!.finished).toBe(true);
+    expect(list.find((p) => p.task.id === done.id)!.finished).toBe(true);
   });
 });
