@@ -4,7 +4,7 @@ import type { TaskPatchInput } from '../../shared/schemas.ts';
 import type { Category, OverlayEvent, Task } from '../../shared/types.ts';
 import { addDays, daysInMonth, diffDays, isoWeekday } from '../../shared/dates.ts';
 import { isOpen } from '../../shared/constants.ts';
-import { isFinishedSeries } from '../../shared/series.ts';
+import { isFinishedSeries, nextSteps } from '../../shared/series.ts';
 
 export type Axis = 'status' | 'urgency' | 'priority' | 'category';
 
@@ -263,6 +263,8 @@ export function reviewDays(tasks: Task[], since: string): { date: string; tasks:
 
 export interface ProjectNode {
   task: Task;
+  /** いま着手できる子（子もまた親ならその下へ・design 4-3）。並び順 */
+  next: Task[];
   /** 子が全部終わった（閉じるかを聞く） */
   finished: boolean;
   /** 自分か、未完了の子孫のうちいちばん早い締切（並べる順に使う） */
@@ -282,9 +284,10 @@ export function projectList(tasks: Task[]): ProjectNode[] {
     const below = depth < 10 ? (kids.get(t.id) ?? []).map((c) => earliestDue(c, depth + 1)) : [];
     return [t.dueDate, ...below].filter((d): d is string => d !== null).sort()[0] ?? null;
   };
+  const steps = nextSteps(open);
   return open
     .filter((t) => t.children.total > 0 && (t.parentId === null || !byId.has(t.parentId)))
-    .map((t) => ({ task: t, finished: isFinishedSeries(t), nextDue: earliestDue(t, 0) }))
+    .map((t) => ({ task: t, next: steps.get(t.id) ?? [], finished: isFinishedSeries(t), nextDue: earliestDue(t, 0) }))
     .sort((a, b) => (a.nextDue ?? '9999-99-99').localeCompare(b.nextDue ?? '9999-99-99') || a.task.id - b.task.id);
 }
 
