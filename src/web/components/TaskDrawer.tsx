@@ -4,10 +4,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { STATUS_LABEL, STATUSES, type Status } from '../../shared/constants.ts';
+import { STATUS_LABEL, STATUSES, WAIT_LABEL, type Status, type WaitKind } from '../../shared/constants.ts';
+import { diffDays } from '../../shared/dates.ts';
+import { isWait } from '../../shared/series.ts';
 import type { RecurrenceInput } from '../../shared/schemas.ts';
 import { anchorLabel, flatten, stripDatePrefix } from '../../shared/templates.ts';
 import type { Category, Task, TaskDetail, TaskRef } from '../../shared/types.ts';
+import { waitedDays, waitLabel } from '../../shared/waits.ts';
 import { api, ApiError, useCategories, useTask, useWrite } from '../api.ts';
 import { useOpenTask, useOpenTaskId } from '../nav.ts';
 import { toast } from '../toast.ts';
@@ -15,6 +18,7 @@ import { addDays, clientToday, cx, ESTIMATES, fmtMin } from '../util.ts';
 import { DatePicker } from './DatePicker.tsx';
 import { TaskPicker } from './TaskPicker.tsx';
 import { TaskRow } from './TaskRow.tsx';
+import { WaitForm } from './WaitForm.tsx';
 
 /** Esc で閉じる（入力中は除く） */
 function useEscapeToClose(id: number | null) {
@@ -156,14 +160,18 @@ function Detail({ id }: { id: number }) {
         <TitleField task={t} onSave={(title) => update.mutate({ title })} />
       </div>
 
-      <div className={sectionCls}>
-        <div className={labelCls}>状態</div>
-        <Seg<Status>
-          value={t.status}
-          options={STATUSES.map((s) => [s, STATUS_LABEL[s]])}
-          onChange={(status) => update.mutate({ status })}
-        />
-      </div>
+      {isWait(t) ? (
+        <WaitFields task={t} onPatch={(patch) => update.mutate(patch)} />
+      ) : (
+        <div className={sectionCls}>
+          <div className={labelCls}>状態</div>
+          <Seg<Status>
+            value={t.status}
+            options={STATUSES.map((s) => [s, STATUS_LABEL[s]])}
+            onChange={(status) => update.mutate({ status })}
+          />
+        </div>
+      )}
 
       <div className={cx(sectionCls, 'grid grid-cols-1 gap-3 sm:grid-cols-2')}>
         <div>
@@ -183,86 +191,93 @@ function Detail({ id }: { id: number }) {
               ))}
           </select>
         </div>
-        <div>
-          <div className={labelCls}>優先度</div>
-          <Seg<1 | 2 | 3 | null>
-            value={t.priority}
-            options={[
-              [null, '－'],
-              [1, '高'],
-              [2, '中'],
-              [3, '低'],
-            ]}
-            onChange={(priority) => update.mutate({ priority })}
-          />
-        </div>
-      </div>
-
-      <div className={sectionCls}>
-        <div className={labelCls}>締切</div>
-        <div className="flex flex-wrap items-center gap-2">
-          <DatePicker
-            value={t.dueDate}
-            onChange={(dueDate) => update.mutate({ dueDate })}
-            clearable
-            placeholder="締切なし"
-            marks={t.doDates.map((d) => d.date)}
-          />
-          <input
-            type="time"
-            value={t.dueTime ?? ''}
-            disabled={!t.dueDate}
-            onChange={(e) => update.mutate({ dueTime: e.target.value || null })}
-            className={cx(inputCls, 'min-h-9 disabled:opacity-40')}
-            aria-label="締切の時刻"
-          />
-        </div>
-      </div>
-
-      <div className={sectionCls}>
-        <div className={labelCls}>やる日</div>
-        <DoDatesEditor task={t} />
-      </div>
-
-      <div className={sectionCls}>
-        <div className={labelCls}>見積{t.estimateMin ? `（${fmtMin(t.estimateMin)}）` : ''}</div>
-        <Seg<number | null>
-          value={t.estimateMin}
-          options={[[null, '－'], ...ESTIMATES]}
-          onChange={(estimateMin) => update.mutate({ estimateMin })}
-        />
-      </div>
-
-      {(t.status === 'done' || t.actualMin !== null) && (
-        <div className={sectionCls}>
-          <div className={labelCls}>
-            かかった時間{t.actualMin ? `（${fmtMin(t.actualMin)}${t.estimateMin ? `・見積 ${fmtMin(t.estimateMin)}` : ''}）` : ''}
+        {!isWait(t) && (
+          <div>
+            <div className={labelCls}>優先度</div>
+            <Seg<1 | 2 | 3 | null>
+              value={t.priority}
+              options={[
+                [null, '－'],
+                [1, '高'],
+                [2, '中'],
+                [3, '低'],
+              ]}
+              onChange={(priority) => update.mutate({ priority })}
+            />
           </div>
-          <Seg<number | null>
-            value={t.actualMin}
-            options={[[null, '－'], [5, '5m'], ...ESTIMATES]}
-            onChange={(actualMin) => update.mutate({ actualMin })}
-          />
-        </div>
-      )}
-
-      <div className={sectionCls}>
-        <div className={labelCls}>繰り返し</div>
-        <RecurrenceEditor key={t.recurrence?.id ?? 'none'} task={t} />
+        )}
       </div>
 
-      <div className={sectionCls}>
-        <div className={cx(labelCls, 'flex items-baseline')}>
-          子タスク{t.children.total > 0 && `（${t.children.done}/${t.children.total}）`}
-          {t.childTasks.length > 0 && (
-            <button type="button" onClick={() => showSeries(t.id)} className="ml-auto text-indigo-600 dark:text-indigo-400">
-              依存の図で見る →
-            </button>
+      {/* 待ちのノードには締切・やる日・見積・繰り返し・子を持たせない（design 4-2b） */}
+      {!isWait(t) && (
+        <>
+          <div className={sectionCls}>
+            <div className={labelCls}>締切</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <DatePicker
+                value={t.dueDate}
+                onChange={(dueDate) => update.mutate({ dueDate })}
+                clearable
+                placeholder="締切なし"
+                marks={t.doDates.map((d) => d.date)}
+              />
+              <input
+                type="time"
+                value={t.dueTime ?? ''}
+                disabled={!t.dueDate}
+                onChange={(e) => update.mutate({ dueTime: e.target.value || null })}
+                className={cx(inputCls, 'min-h-9 disabled:opacity-40')}
+                aria-label="締切の時刻"
+              />
+            </div>
+          </div>
+
+          <div className={sectionCls}>
+            <div className={labelCls}>やる日</div>
+            <DoDatesEditor task={t} />
+          </div>
+
+          <div className={sectionCls}>
+            <div className={labelCls}>見積{t.estimateMin ? `（${fmtMin(t.estimateMin)}）` : ''}</div>
+            <Seg<number | null>
+              value={t.estimateMin}
+              options={[[null, '－'], ...ESTIMATES]}
+              onChange={(estimateMin) => update.mutate({ estimateMin })}
+            />
+          </div>
+
+          {(t.status === 'done' || t.actualMin !== null) && (
+            <div className={sectionCls}>
+              <div className={labelCls}>
+                かかった時間{t.actualMin ? `（${fmtMin(t.actualMin)}${t.estimateMin ? `・見積 ${fmtMin(t.estimateMin)}` : ''}）` : ''}
+              </div>
+              <Seg<number | null>
+                value={t.actualMin}
+                options={[[null, '－'], [5, '5m'], ...ESTIMATES]}
+                onChange={(actualMin) => update.mutate({ actualMin })}
+              />
+            </div>
           )}
-        </div>
-        <ChildrenEditor task={t} categories={catMap} />
-        {t.childTasks.length > 0 && <SaveTemplateButton task={t} />}
-      </div>
+
+          <div className={sectionCls}>
+            <div className={labelCls}>繰り返し</div>
+            <RecurrenceEditor key={t.recurrence?.id ?? 'none'} task={t} />
+          </div>
+
+          <div className={sectionCls}>
+            <div className={cx(labelCls, 'flex items-baseline')}>
+              子タスク{t.children.total > 0 && `（${t.children.done}/${t.children.total}）`}
+              {t.childTasks.length > 0 && (
+                <button type="button" onClick={() => showSeries(t.id)} className="ml-auto text-indigo-600 dark:text-indigo-400">
+                  依存の図で見る →
+                </button>
+              )}
+            </div>
+            <ChildrenEditor task={t} categories={catMap} />
+            {t.childTasks.length > 0 && <SaveTemplateButton task={t} />}
+          </div>
+        </>
+      )}
 
       <div className={sectionCls}>
         <DepsEditor task={t} />
@@ -591,6 +606,66 @@ function SaveTemplateButton({ task }: { task: TaskDetail }) {
   );
 }
 
+/** 待ちのノードの欄（design 4-2b）: 状態（待っている／来た／中止）・種類・相手・見込み日（日付待ちはその日） */
+function WaitFields({ task: t, onPatch }: { task: TaskDetail; onPatch: (patch: Parameters<typeof api.update>[1]) => void }) {
+  const today = clientToday();
+  const [who, setWho] = useState(t.waitWho ?? '');
+  useEffect(() => setWho(t.waitWho ?? ''), [t.waitWho]);
+  const open = t.status === 'todo' || t.status === 'doing';
+  return (
+    <div className={sectionCls}>
+      <div className={cx(labelCls, 'flex items-baseline')}>
+        {t.kind === 'party' ? '⏳' : '📆'} {WAIT_LABEL[t.kind as WaitKind]}
+        <span className="ml-auto font-normal">
+          {open && t.kind === 'party' && `待ち ${waitedDays(t.createdAt, today)}日`}
+          {open && t.kind === 'date' && t.waitDate && `あと ${diffDays(t.waitDate, today)}日`}
+        </span>
+      </div>
+      <Seg<Status>
+        value={t.status === 'doing' ? 'todo' : t.status}
+        options={[
+          ['todo', '待っている'],
+          ['done', t.kind === 'party' ? '来た' : '済み'],
+          ['canceled', '中止'],
+        ]}
+        onChange={(status) => onPatch({ status })}
+      />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {t.kind === 'party' && (
+          <>
+            <input
+              value={who}
+              onChange={(e) => setWho(e.target.value)}
+              onBlur={() => who.trim() !== (t.waitWho ?? '') && onPatch({ waitWho: who.trim() || null })}
+              placeholder="相手"
+              className={cx(inputCls, 'w-40')}
+            />
+            <span className="text-xs text-zinc-500">見込み</span>
+          </>
+        )}
+        {t.kind === 'date' && <span className="text-xs text-zinc-500">この日からできる</span>}
+        <DatePicker
+          value={t.waitDate}
+          onChange={(waitDate) => onPatch({ waitDate })}
+          clearable={t.kind === 'party'}
+          placeholder={t.kind === 'party' ? '見込み日なし' : 'その日'}
+        />
+      </div>
+      <button
+        type="button"
+        onClick={() =>
+          t.kind === 'party'
+            ? onPatch({ kind: 'date', waitDate: t.waitDate ?? addDays(today, 7) })
+            : onPatch({ kind: 'party' })
+        }
+        className="mt-2.5 text-xs text-zinc-500 dark:text-zinc-400"
+      >
+        ⇄ {t.kind === 'party' ? '日付待ちにする' : '相手待ちにする'}
+      </button>
+    </div>
+  );
+}
+
 function RefList({ refs, onOpen, onRemove }: { refs: TaskRef[]; onOpen: (id: number) => void; onRemove: (id: number) => void }) {
   return (
     <ul className="space-y-1">
@@ -598,8 +673,13 @@ function RefList({ refs, onOpen, onRemove }: { refs: TaskRef[]; onOpen: (id: num
         <li key={d.id} className="flex items-center gap-2 text-sm">
           <button type="button" onClick={() => onOpen(d.id)} className="min-w-0 flex-1 truncate text-left">
             <span className="mr-1.5 text-xs text-zinc-400">{d.code}</span>
-            <span className={cx((d.status === 'done' || d.status === 'canceled') && 'text-zinc-400 line-through')}>{d.title}</span>
-            <span className="ml-1.5 text-xs text-zinc-400">{STATUS_LABEL[d.status]}</span>
+            {isWait(d) && <span className="mr-1 text-amber-700 dark:text-amber-400">{d.kind === 'party' ? '⏳' : '📆'}</span>}
+            <span className={cx((d.status === 'done' || d.status === 'canceled') && 'text-zinc-400 line-through')}>
+              {isWait(d) ? waitLabel(d) : d.title}
+            </span>
+            <span className="ml-1.5 text-xs text-zinc-400">
+              {d.kind === 'party' && d.status === 'done' ? '来た' : isWait(d) && d.status === 'todo' ? '待っている' : STATUS_LABEL[d.status]}
+            </span>
           </button>
           <button type="button" onClick={() => onRemove(d.id)} className="text-xs text-zinc-500">
             外す
@@ -612,7 +692,7 @@ function RefList({ refs, onOpen, onRemove }: { refs: TaskRef[]; onOpen: (id: num
 
 function DepsEditor({ task }: { task: TaskDetail }) {
   const openTask = useOpenTask();
-  const [picking, setPicking] = useState<'before' | 'after' | null>(null);
+  const [picking, setPicking] = useState<'before' | 'after' | WaitKind | null>(null);
   const addBefore = useWrite((dep: number) => api.addDep(task.id, dep));
   const addAfter = useWrite((other: number) => api.addDep(other, task.id));
   const rmBefore = useWrite((dep: number) => api.removeDep(task.id, dep));
@@ -625,7 +705,7 @@ function DepsEditor({ task }: { task: TaskDetail }) {
   return (
     <div className="space-y-3">
       <div>
-        <div className={labelCls}>先にやる（これが終わるまで着手できない）</div>
+        <div className={labelCls}>先にやる・待つもの（これが終わるまで着手できない）</div>
         <RefList refs={task.dependsOn} onOpen={openTask} onRemove={(id) => rmBefore.mutate(id)} />
         {picking === 'before' ? (
           <TaskPicker
@@ -634,14 +714,25 @@ function DepsEditor({ task }: { task: TaskDetail }) {
             onPick={(id) => addBefore.mutate(id, { onSuccess: () => setPicking(null) })}
             onCancel={() => setPicking(null)}
           />
+        ) : picking === 'party' || picking === 'date' ? (
+          <WaitForm kind={picking} blocks={[task.id]} onDone={() => setPicking(null)} />
         ) : (
-          <button type="button" onClick={() => setPicking('before')} className="mt-1 text-sm text-indigo-600 dark:text-indigo-400">
-            ＋ 追加
-          </button>
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            <button type="button" onClick={() => setPicking('before')} className="text-indigo-600 dark:text-indigo-400">
+              ＋ タスク
+            </button>
+            {/* 相手や日付を待つときは、待ちのノードを作ってここにつなぐ（design 4-2b） */}
+            <button type="button" onClick={() => setPicking('party')} className="text-amber-700 dark:text-amber-400">
+              ＋ 相手待ち
+            </button>
+            <button type="button" onClick={() => setPicking('date')} className="text-amber-700 dark:text-amber-400">
+              ＋ 日付待ち
+            </button>
+          </div>
         )}
       </div>
       <div>
-        <div className={labelCls}>後にやる（これが終わるのを待っている）</div>
+        <div className={labelCls}>{isWait(task) ? '止めている（これが済むまで着手できない）' : '後にやる（これが終わるのを待っている）'}</div>
         <RefList refs={task.dependents} onOpen={openTask} onRemove={(id) => rmAfter.mutate(id)} />
         {picking === 'after' ? (
           <TaskPicker

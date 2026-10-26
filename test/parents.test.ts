@@ -34,6 +34,9 @@ function task(p: Partial<Task> = {}): Task {
     dependsOn: [],
     blocked: false,
     children: { total: 0, done: 0 },
+    kind: 'task',
+    waitWho: null,
+    waitDate: null,
     ...p,
   };
 }
@@ -84,7 +87,7 @@ describe('親はまとめ役（design 4-3）', () => {
     const b = task({ title: 'B', parentId: top.id, position: 2 });
     const a = task({ title: 'A', parentId: top.id, position: 1, children: { total: 1, done: 0 } });
     const a1 = task({ title: 'A1', parentId: a.id });
-    const waiting = task({ title: '待ち', parentId: top.id, position: 3, status: 'waiting' });
+    const waiting = task({ title: '待ち', parentId: top.id, position: 3, kind: 'party' });
     const steps = nextSteps([top, b, a, a1, waiting]);
     expect(steps.get(top.id)!.map((t) => t.title)).toEqual(['A1', 'B']);
     expect(steps.get(a.id)!.map((t) => t.title)).toEqual(['A1']);
@@ -136,9 +139,10 @@ describe('2段目の親（子を持つ子・design 4-2・4-3）', () => {
     expect(nextSteps(after).get(project.id)!.map((t) => t.title)).toEqual(['B-設計-下調べ']);
   });
 
-  it('状態が「待ち」の親の子孫も待ち', () => {
+  it('相手待ちにつながった親の子孫も待ち', () => {
     const { tasks } = setup(TODAY);
-    const parent = tasks.create({ title: '申請', status: 'waiting' });
+    const parent = tasks.create({ title: '申請' });
+    tasks.create({ title: '許可', kind: 'party', waitWho: '役所', blocks: [parent.id] });
     const child = tasks.create({ title: '書類', parentId: parent.id });
     expect(tasks.all().find((t) => t.id === child.id)).toMatchObject({ blocked: true, waitVia: { id: parent.id } });
   });

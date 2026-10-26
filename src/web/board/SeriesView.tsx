@@ -1,14 +1,19 @@
 // シリーズの依存の図（v4・design 7-12）。シリーズ＝親タスク1つ。子どうしの依存を DAG で描き、
 // 親をまたぐ線の先は「外」のノード（点線の枠）として出す。スマホは上→下、広い画面は左→右に流す。
 // ノードの ● を押したまま後にやるタスクの上で離すと依存ができ、線を押すと外せる。上の欄から親に子タスクを足せる。
+// 待ちのノード（相手待ち・日付待ち・design 4-2b）も同じ図に描き、上のボタンから足して ● でつなぐ。
 // 図の上でした操作は「戻す」「やり直す」（Ctrl+Z・Ctrl+Y）で取り消せる。
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { isOpen, STATUS_LABEL } from '../../shared/constants.ts';
+import { isOpen, STATUS_LABEL, type TaskKind, type WaitKind } from '../../shared/constants.ts';
 import { formatTaskCode } from '../../shared/ids.ts';
+import { diffDays } from '../../shared/dates.ts';
+import { isWait } from '../../shared/series.ts';
 import type { Category, SeriesGraph, SeriesSummary, Task } from '../../shared/types.ts';
+import { waitedDays } from '../../shared/waits.ts';
+import { WaitForm } from '../components/WaitForm.tsx';
 import { api, useSeries, useSeriesList, useWrite } from '../api.ts';
 import { useWideScreen } from '../media.ts';
 import { useOpenTask } from '../nav.ts';
@@ -66,11 +71,11 @@ function arrow(tip: { x: number; y: number }, dir: Dir): string {
     : `${x - 7},${y - 4.5} ${x - 7},${y + 4.5} ${x},${y}`;
 }
 
-/** 図の上でした操作（戻す・やり直すのため）。add は足した子タスク、chain は一列につないで増えた線 */
+/** 図の上でした操作（戻す・やり直すのため）。add は足した子タスク（待ちのノードなら wait に種類・相手・日付）、chain は一列につないで増えた線 */
 type Act =
   | { kind: 'link'; from: number; to: number }
   | { kind: 'unlink'; from: number; to: number }
-  | { kind: 'add'; id: number; title: string }
+  | { kind: 'add'; id: number; title: string; wait?: { kind: TaskKind; waitWho: string | null; waitDate: string | null } }
   | { kind: 'chain'; edges: Edge[] };
 
 function actLabel(a: Act): string {
@@ -196,7 +201,8 @@ function GraphPanel({
     () => layoutDag([...graph.nodes, ...graph.outside].map((t) => t.id), graph.edges),
     [graph],
   );
-  const missing = graph.parent ? missingChain(graph.nodes, graph.edges) : 0;
+  // 一列につなぐのは普通の子だけ（待ちのノードは自分でつなぐ・サーバの chain-children と同じ）
+  const missing = graph.parent ? missingChain(graph.nodes.filter((t) => !isWait(t)), graph.edges) : 0;
   const parent = graph.parent;
 
   // 戻す・やり直す: 図の上でした操作（つなぐ・外す・子を足す・一列につなぐ）を逆に当てる。シリーズを替えると消える
@@ -220,7 +226,7 @@ function GraphPanel({
       await api.remove(a.id);
       return a;
     }
-    const t = await api.create({ title: a.title, parentId: id });
+    const t = await api.create({ title: a.title, parentId: id, ...a.wait });
     return { ...a, id: t.id };
   };
   const step = async (dir: 'undo' | 'redo') => {
@@ -373,7 +379,7 @@ function GraphPanel({
     }
   };
   const onChain = () => {
-    const n = graph.nodes.filter((t) => t.status !== 'canceled').length;
+    const n = graph.nodes.filter((t) => t.status !== 'canceled' && !isWait(t)).length;
     if (!confirm(`子 ${n} 件を並び順どおりに一列につなぐ？（線を ${missing} 本足す）`)) return;
     const before = graph.edges;
     chain.mutate(undefined, {
@@ -421,6 +427,14 @@ function GraphPanel({
       )}
 
       {parent && <AddChild parentId={parent.id} onAdded={(t) => record({ kind: 'add', id: t.id, title: t.title })} />}
+      {parent && (
+        <AddWait
+          parentId={parent.id}
+          onAdded={(t) =>
+            record({ kind: 'add', id: t.id, title: t.title, wait: { kind: t.kind, waitWho: t.waitWho, waitDate: t.waitDate } })
+          }
+        />
+      )}
 
       {graph.nodes.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 text-xs text-zinc-500">
@@ -523,7 +537,7 @@ function GraphPanel({
 
       {graph.nodes.length > 0 && (
         <p className="mt-5 text-[11px] leading-relaxed text-zinc-400">
-          線は 先 → 後（後のものは、先のものが終わるまで着手できない）。薄いもの＝依存待ち・待ち、✓＝完了、点線の枠＝ほかのシリーズのタスク。
+          線は 先 → 後（後のものは、先のものが終わるまで着手できない）。薄いもの＝依存待ち、✓＝完了、黄色の点線の枠＝相手待ち・日付待ち（押して詳細の［来た］で済み・日付待ちはその日に自動で済む）、灰色の点線の枠＝ほかのシリーズのタスク。
         </p>
       )}
 
@@ -585,6 +599,36 @@ function AddChild({ parentId, onAdded }: { parentId: number; onAdded: (t: Task) 
   );
 }
 
+/** このシリーズに待ちのノード（相手待ち・日付待ち）を足す。足したものは「まだ線がないもの」に出るので ● でつなぐ */
+function AddWait({ parentId, onAdded }: { parentId: number; onAdded: (t: Task) => void }) {
+  const [kind, setKind] = useState<WaitKind | null>(null);
+  if (kind) {
+    return (
+      <div className="md:max-w-md">
+        <WaitForm
+          key={kind}
+          kind={kind}
+          parentId={parentId}
+          onDone={(t) => {
+            setKind(null);
+            if (t) onAdded(t);
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="flex gap-3 pt-2 text-xs">
+      <button type="button" onClick={() => setKind('party')} className="text-amber-700 dark:text-amber-400">
+        ＋ 相手待ち
+      </button>
+      <button type="button" onClick={() => setKind('date')} className="text-amber-700 dark:text-amber-400">
+        ＋ 日付待ち
+      </button>
+    </div>
+  );
+}
+
 /** 戻す・やり直すのボタン。押すと何が戻るかを title に出す */
 function UndoButton({ label, keys, act, busy, onClick }: { label: string; keys: string; act: Act | undefined; busy: boolean; onClick: () => void }) {
   return (
@@ -628,10 +672,13 @@ function NodeCard({
   const cat = t.categoryId !== null ? categories.get(t.categoryId) : undefined;
   const done = t.status === 'done';
   const canceled = t.status === 'canceled';
+  const wait = isWait(t);
   // 枠の色・背景は1つだけ選ぶ（Tailwind は同じ種類のクラスを並べると、どちらが勝つか決まらない）
   const tone = done
     ? 'border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/40'
-    : t.status === 'doing'
+    : wait
+      ? 'border-amber-400 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40'
+      : t.status === 'doing'
       ? 'border-indigo-400 bg-white dark:border-indigo-500 dark:bg-zinc-900'
       : outside
         ? 'border-zinc-300 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/60'
@@ -653,7 +700,7 @@ function NodeCard({
           'flex size-full flex-col gap-1 overflow-hidden rounded-lg border px-2.5 py-2 text-left shadow-xs transition',
           tone,
           ring,
-          outside && 'border-dashed',
+          (outside || wait) && 'border-dashed',
           (isDimmed(t) || canceled) && !linking && !focused && 'opacity-50',
           linking === 'over' && 'shadow-md',
         )}
@@ -661,10 +708,16 @@ function NodeCard({
         <div className="flex min-w-0 items-center gap-1 text-[10px] leading-none text-zinc-400">
           {cat && <span className="size-1.5 shrink-0 rounded-full" style={{ background: cat.color }} />}
           <span className="shrink-0">{t.code}</span>
+          {wait && (
+            <span className="min-w-0 truncate font-medium text-amber-700 dark:text-amber-400">
+              {t.kind === 'party' ? `⏳ ${t.waitWho ?? '相手待ち'}` : '📆 日付待ち'}
+            </span>
+          )}
           {done ? (
             <span className="shrink-0 text-emerald-600 dark:text-emerald-400">✓</span>
           ) : (
-            t.status !== 'todo' && (
+            t.status !== 'todo' &&
+            !wait && (
               <span className={cx('shrink-0', t.status === 'doing' && 'text-indigo-600 dark:text-indigo-400')}>
                 {STATUS_LABEL[t.status]}
               </span>
@@ -687,15 +740,19 @@ function NodeCard({
             )
           )}
         </div>
-        <div
-          className={cx(
-            'line-clamp-2 text-[13px] leading-snug',
-            (done || canceled) && 'text-zinc-500 dark:text-zinc-400',
-            canceled && 'line-through',
-          )}
-        >
-          {t.title}
-        </div>
+        {wait ? (
+          <WaitBody t={t} today={today} />
+        ) : (
+          <div
+            className={cx(
+              'line-clamp-2 text-[13px] leading-snug',
+              (done || canceled) && 'text-zinc-500 dark:text-zinc-400',
+              canceled && 'line-through',
+            )}
+          >
+            {t.title}
+          </div>
+        )}
       </button>
       {/* 線を引く取っ手（出口の側）。押したまま、後にやるタスクの上で離す */}
       <span
@@ -715,5 +772,33 @@ function NodeCard({
         />
       </span>
     </div>
+  );
+}
+
+/** 待ちのノードの中身: 何を待つか1行と、見込み日・待ち N日（日付待ちは その日・あと N日） */
+function WaitBody({ t, today }: { t: Task; today: string }) {
+  const open = isOpen(t.status);
+  const late = open && t.kind === 'party' && t.waitDate !== null && t.waitDate < today;
+  return (
+    <>
+      <div className={cx('truncate text-[13px] leading-snug', !open && 'text-zinc-500 dark:text-zinc-400', t.status === 'canceled' && 'line-through')}>
+        {t.title}
+      </div>
+      <div className="flex gap-2 text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+        {t.kind === 'party' ? (
+          <>
+            {t.waitDate && <span className={cx(late && 'font-medium text-red-500')}>見込み{fmtDate(t.waitDate, today)}</span>}
+            {open ? <span>待ち{waitedDays(t.createdAt, today)}日</span> : t.status === 'done' && <span>来た</span>}
+          </>
+        ) : (
+          t.waitDate && (
+            <>
+              <span>{fmtDate(t.waitDate, today)}から</span>
+              {open && <span>あと{diffDays(t.waitDate, today)}日</span>}
+            </>
+          )
+        )}
+      </div>
+    </>
   );
 }

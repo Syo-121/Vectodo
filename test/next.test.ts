@@ -31,6 +31,9 @@ function task(p: Partial<Task> = {}): Task {
     dependsOn: [],
     blocked: false,
     children: { total: 0, done: 0 },
+    kind: 'task',
+    waitWho: null,
+    waitDate: null,
     ...p,
   };
 }
@@ -64,16 +67,16 @@ describe('次にやること（design 4-10）', () => {
     ]);
   });
 
-  it('着手できないもの（待ち・依存待ち）と、候補にならないもの（先の締切・日付も優先度も無い）は入れない', () => {
+  it('着手できないもの（待ちのノード・依存待ち）と、候補にならないもの（先の締切・日付も優先度も無い）は入れない', () => {
     const list = [
-      task({ title: '待ち', status: 'waiting', dueDate: TODAY }),
+      task({ title: '待ち', kind: 'party', priority: 1 }),
       task({ title: '依存待ち', blocked: true, dueDate: TODAY }),
       task({ title: '10日後', dueDate: day(10), priority: 1 }),
       task({ title: 'なにもなし' }),
       task({ title: '済', status: 'done', dueDate: TODAY }),
     ];
     expect(rankNext(list, TODAY)).toEqual([]);
-    expect(waitingSoon(list, TODAY).map((t) => t.title)).toEqual(['待ち', '依存待ち']);
+    expect(waitingSoon(list, TODAY).map((t) => t.title)).toEqual(['依存待ち']);
   });
 
   it('締切が迫る＝締切までの日数 − 必要な日数（見積÷2h 切り上げ・なしは2h 扱いで1日）≦ 2', () => {

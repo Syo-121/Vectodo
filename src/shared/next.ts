@@ -2,11 +2,12 @@
 // 段: 期限切れ → 今日締切 → 進行中 → 今日やる日（持ち越し含む）→ 締切が迫る → 7日以内の締切 → 急がないけど優先度「高」。
 // 「締切が迫る」は /task スキルの緊急度と同じ: 締切までの日数 − 必要な日数（見積 ÷ 2h を切り上げ・見積なしは1日）≦ 2。
 // ただし見積 30m 以下の小さいタスク（ゴミ出しなど）は ≦ 0＝締切の前日から。
-// 着手できないもの（待ち・依存待ち）は入れない。子が残っている親は入れず、その段を着手できる子に受け継がせる。
+// 着手できないもの（依存待ち・待ちのノード）は入れない。子が残っている親は入れず、その段を着手できる子に受け継がせる。
 // 子が全部終わった親も入れない（締切かやる日があれば今日の「閉じる？」に出す・design 4-3）。
 
 import { diffDays, maxDate } from './dates.ts';
-import { canStart, isContainer, isFinishedSeries } from './series.ts';
+import { isOpen as isOpenStatus } from './constants.ts';
+import { canStart, isContainer, isFinishedSeries, isWait } from './series.ts';
 import type { NextItem, NextKind, Task } from './types.ts';
 
 export const NEXT_ORDER: NextKind[] = ['overdue', 'dueToday', 'doing', 'doToday', 'atRisk', 'dueSoon', 'important'];
@@ -24,7 +25,7 @@ export function slackLimit(estimateMin: number | null): number {
   return estimateMin !== null && estimateMin <= 30 ? 0 : 2;
 }
 
-const isOpen = (t: Task) => t.status === 'todo' || t.status === 'doing' || t.status === 'waiting';
+const isOpen = (t: Task) => isOpenStatus(t.status);
 
 export function plannedToday(t: Task, today: string): boolean {
   return t.doDates.some((d) => d.date === today);
@@ -122,15 +123,22 @@ export function rankNext(tasks: Task[], today: string): NextItem[] {
   return [...best.values()].sort(compare);
 }
 
-/** 待ち・依存待ちで、7日以内に締切があるか、やる日が今日までのもの（「待っているもの」に畳んで出す） */
+/** 依存待ちで、7日以内に締切があるか、やる日が今日までのもの（「待っているもの」に畳んで出す） */
 export function waitingSoon(tasks: Task[], today: string): Task[] {
   return tasks
-    .filter((t) => isOpen(t) && !isContainer(t) && (t.status === 'waiting' || t.blocked))
+    .filter((t) => isOpen(t) && !isContainer(t) && !isWait(t) && t.blocked)
     .filter(
       (t) =>
         (t.dueDate !== null && diffDays(t.dueDate, today) <= 7) || t.doDates.some((d) => d.date <= today),
     )
     .sort((a, b) => byStr(a.dueDate, b.dueDate) || pri(a) - pri(b) || a.id - b.id);
+}
+
+/** 見込み日を過ぎた相手待ち（今日の「催促する？」・design 4-2b）。見込み日の古い順 */
+export function overdueWaits(tasks: Task[], today: string): Task[] {
+  return tasks
+    .filter((t) => isOpen(t) && t.kind === 'party' && t.waitDate !== null && t.waitDate < today)
+    .sort((a, b) => a.waitDate!.localeCompare(b.waitDate!) || a.id - b.id);
 }
 
 function minutes(m: number): string {

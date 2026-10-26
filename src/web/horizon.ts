@@ -9,9 +9,9 @@ export function horizonDate(t: Task): string | null {
   return t.dueDate ?? t.doDates[0]?.date ?? null;
 }
 
-/** カテゴリの日数より先にある、未着手・待ちのタスク（進行中は手を付けているので隠さない） */
+/** カテゴリの日数より先にある、未着手のタスク（進行中は手を付けているので隠さない） */
 export function isFar(t: Task, categories: Map<number, Category>, today: string): boolean {
-  if ((t.status !== 'todo' && t.status !== 'waiting') || t.categoryId === null) return false;
+  if (t.status !== 'todo' || t.categoryId === null) return false;
   const days = categories.get(t.categoryId)?.hideAfterDays;
   if (days === null || days === undefined) return false;
   const d = horizonDate(t);

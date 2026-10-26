@@ -2,8 +2,11 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { STATUS_LABEL } from '../../shared/constants.ts';
-import type { Category, Task } from '../../shared/types.ts';
+import { WAIT_LABEL } from '../../shared/constants.ts';
+import { diffDays } from '../../shared/dates.ts';
+import { isWait } from '../../shared/series.ts';
+import type { Category, Task, TaskRef } from '../../shared/types.ts';
+import { firstBlocker, waitedDays, waitLabel } from '../../shared/waits.ts';
 import { api, useWrite } from '../api.ts';
 import { useOpenTask } from '../nav.ts';
 import { toast } from '../toast.ts';
@@ -33,6 +36,13 @@ export function useToggleDone(t: Task) {
     write.mutate(next, {
       onSuccess: () => {
         if (!next) return;
+        // 待ちのノード（design 4-2b）は「来た」。かかった時間は聞かない
+        if (isWait(t)) {
+          toast(`${t.code} ${t.kind === 'party' ? '来た' : '済みにした'}`, 'info', [
+            { label: '元に戻す', run: () => void api.update(t.id, { status: 'todo' }).then(refresh) },
+          ]);
+          return;
+        }
         // かかった時間（design 4-12）: 押せば残す・押さなければ何も残らない
         const actual = ACTUAL_CHOICES.map(([m, label]) => ({
           label,
@@ -66,11 +76,11 @@ export function DoneButton({ task: t, done, onToggle }: { task: Task; done: bool
         onToggle();
       }}
       onPointerDown={(e) => e.stopPropagation()}
-      aria-label={done ? '未完了に戻す' : '完了にする'}
+      aria-label={done ? '未完了に戻す' : isWait(t) ? '来た（待ちを済みにする）' : '完了にする'}
       className={cx(
         // 見た目は 20px のまま、指で押せる範囲だけ周りに広げる
         'relative mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition before:absolute before:-inset-2',
-        t.priority ? PRIORITY_RING[t.priority] : 'border-zinc-400 dark:border-zinc-500',
+        isWait(t) ? 'border-dashed border-amber-500' : t.priority ? PRIORITY_RING[t.priority] : 'border-zinc-400 dark:border-zinc-500',
         done && 'border-emerald-500 bg-emerald-500 text-white',
       )}
     >
@@ -99,6 +109,7 @@ export function TaskMeta({
 }: { task: Task; today: string; categories: Map<number, Category> } & MetaOptions) {
   const cat = t.categoryId !== null ? categories.get(t.categoryId) : undefined;
   const waitingOn = t.dependsOn.filter((d) => d.status !== 'done' && d.status !== 'canceled');
+  const blocker = firstBlocker(t.dependsOn);
   const upcoming = t.doDates.filter((d) => d.date >= today);
   const shownDates = (upcoming.length ? upcoming : t.doDates.slice(-1)).slice(0, 2);
 
@@ -112,8 +123,8 @@ export function TaskMeta({
           {cat.name}
         </span>
       )}
+      {isWait(t) && <WaitMeta task={t} today={today} />}
       {t.status === 'doing' && <span className="font-medium text-indigo-600 dark:text-indigo-400">進行中</span>}
-      {t.status === 'waiting' && <span>⏳ {STATUS_LABEL.waiting}</span>}
       {t.status === 'canceled' && <span>中止</span>}
       {carriedOver && <span className="text-amber-600 dark:text-amber-400">持ち越し</span>}
       {t.dueDate && (
@@ -146,9 +157,9 @@ export function TaskMeta({
         </span>
       )}
       {t.recurrence && <span>🔁</span>}
-      {isOpenTask(t) && waitingOn.length > 0 && (
+      {isOpenTask(t) && blocker && (
         <span className="max-w-full truncate">
-          ⛓ 待ち: {waitingOn[0]!.code} {waitingOn[0]!.title}
+          <BlockerText blocker={blocker} today={today} />
           {waitingOn.length > 1 && ` ほか${waitingOn.length - 1}`}
         </span>
       )}
@@ -158,6 +169,39 @@ export function TaskMeta({
         </span>
       )}
     </div>
+  );
+}
+
+/** 止めているもの1件の一言: 相手待ち＝「⏳ 運営: 許可」・日付待ち＝「📆 11/1 から」・タスク＝「⛓ 待ち: T-130 ◯◯」 */
+export function BlockerText({ blocker: d, today }: { blocker: TaskRef; today: string }) {
+  if (d.kind === 'party') return <>⏳ {waitLabel(d, today)}</>;
+  if (d.kind === 'date') return <>📆 {waitLabel(d, today)}</>;
+  return (
+    <>
+      ⛓ 待ち: {d.code} {d.title}
+    </>
+  );
+}
+
+/** 待ちのノードそのものの印（相手・見込み日・待ち N日／その日・あと N日） */
+function WaitMeta({ task: t, today }: { task: Task; today: string }) {
+  const open = isOpenTask(t);
+  const late = open && t.kind === 'party' && t.waitDate !== null && t.waitDate < today;
+  return (
+    <>
+      <span className="font-medium text-amber-700 dark:text-amber-400">
+        {t.kind === 'party' ? '⏳' : '📆'} {WAIT_LABEL[t.kind as 'party' | 'date']}
+      </span>
+      {t.kind === 'party' && t.waitWho && <span>相手: {t.waitWho}</span>}
+      {t.waitDate && (
+        <span className={cx(late && 'font-medium text-red-600 dark:text-red-400')}>
+          {t.kind === 'party' ? `見込み ${fmtDate(t.waitDate, today)}${late ? '（過ぎた）' : ''}` : `${fmtDate(t.waitDate, today)} から`}
+        </span>
+      )}
+      {open && t.kind === 'party' && <span>待ち {waitedDays(t.createdAt, today)}日</span>}
+      {open && t.kind === 'date' && t.waitDate && <span>あと {diffDays(t.waitDate, today)}日</span>}
+      {t.kind === 'party' && t.status === 'done' && <span>来た</span>}
+    </>
   );
 }
 

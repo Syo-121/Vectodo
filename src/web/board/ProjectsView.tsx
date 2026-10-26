@@ -6,7 +6,8 @@
 import { useNavigate } from 'react-router';
 import { diffDays } from '../../shared/dates.ts';
 import type { Category } from '../../shared/types.ts';
-import { CloseButton } from '../components/TaskRow.tsx';
+import { firstBlocker } from '../../shared/waits.ts';
+import { BlockerText, CloseButton } from '../components/TaskRow.tsx';
 import { useOpenTask } from '../nav.ts';
 import { cx, fmtDate, isDimmed } from '../util.ts';
 import type { ProjectNode } from './logic.ts';
@@ -74,8 +75,11 @@ function ProjectCard({ node, today, categories }: { node: ProjectNode } & Omit<P
           </span>
         )}
         {t.status === 'doing' && <span className="font-medium text-indigo-600 dark:text-indigo-400">進行中</span>}
-        {t.status === 'waiting' && <span>⏳ 待ち</span>}
-        {t.status !== 'waiting' && t.blocked && <span>⛓ 待ち{t.waitVia ? `（親 ${t.waitVia.code}）` : ''}</span>}
+        {t.blocked && (firstBlocker(t.dependsOn) ? (
+          <span className="truncate"><BlockerText blocker={firstBlocker(t.dependsOn)!} today={today} /></span>
+        ) : (
+          <span>⛓ 待ち{t.waitVia ? `（親 ${t.waitVia.code}）` : ''}</span>
+        ))}
         <Due node={node} today={today} />
       </div>
 

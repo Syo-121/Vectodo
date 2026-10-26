@@ -30,6 +30,9 @@ function task(p: Partial<Task> = {}): Task {
     dependsOn: [],
     blocked: false,
     children: { total: 0, done: 0 },
+    kind: 'task',
+    waitWho: null,
+    waitDate: null,
     ...p,
   };
 }
@@ -79,10 +82,10 @@ describe('絞り込み（design 7-10）', () => {
   });
   it('チップは1つずつ外せる', () => {
     const cats = new Map<number, Category>([[2, { id: 2, name: 'バイト' } as Category]]);
-    const filter = f({ categories: [2], due: 'week', statuses: ['waiting'] });
+    const filter = f({ categories: [2], due: 'week', statuses: ['doing'] });
     const chips = activeChips(filter, cats);
-    expect(chips.map((c) => c.label)).toEqual(['バイト', '締切: 7日以内', '待ち']);
-    expect(chips[1]!.remove(filter)).toEqual(f({ categories: [2], statuses: ['waiting'] }));
+    expect(chips.map((c) => c.label)).toEqual(['バイト', '締切: 7日以内', '進行中']);
+    expect(chips[1]!.remove(filter)).toEqual(f({ categories: [2], statuses: ['doing'] }));
   });
   it('保存してあった壊れた値でも使える形に戻す', () => {
     expect(normalizeFilter(null)).toEqual(EMPTY_FILTER);

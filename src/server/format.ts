@@ -1,9 +1,10 @@
 // AI（MCP）向けの1行表記。トークンを食わないよう短く、でも日付は年まで書く（年またぎで誤読しないため）。
 
 import { formatTaskCode } from '../shared/ids.ts';
-import { PRIORITY_LABEL, STATUS_LABEL, isOpen } from '../shared/schemas.ts';
+import { PRIORITY_LABEL, STATUS_LABEL, WAIT_LABEL, isOpen } from '../shared/schemas.ts';
 import { NEXT_COUNT, nextReason } from '../shared/next.ts';
-import { isContainer, isFinishedSeries } from '../shared/series.ts';
+import { isContainer, isFinishedSeries, isWait } from '../shared/series.ts';
+import { waitedDays, waitLabel } from '../shared/waits.ts';
 import { anchorLabel, flatten, offsetLabel } from '../shared/templates.ts';
 import { fmtAmount, goalRuleText, periodCounter, progressText } from '../shared/goals.ts';
 import type { Category, Goal, GoalDetail, GoalPlan, Memo, Note, Recurrence, Task, TaskDetail, Template, TodayView } from '../shared/types.ts';
@@ -31,9 +32,18 @@ export function recurrenceText(r: Recurrence): string {
  * 1件1行。子が残っている親は「シリーズ 0/7」（steps を渡すと「次:T-155」＝いま着手できる子も・無ければ「次:なし」）、
  * 子が全部終わった親は「子3/3 全部済」（design 4-3）
  */
-export function taskLine(t: Task, cats: Map<number, Category>, steps?: Map<number, string[]>): string {
+export function taskLine(t: Task, cats: Map<number, Category>, steps?: Map<number, string[]>, today?: string): string {
   const parts = [t.code];
   if (t.categoryId !== null) parts.push(`[${cats.get(t.categoryId)?.name ?? `#${t.categoryId}`}]`);
+  if (isWait(t)) {
+    // 待ちのノード（design 4-2b）: 「T-300 [イベント] 相手待ち 運営: Discord の許可 見込み 2026-10-29 待ち3日 未着手」
+    parts.push(WAIT_LABEL[t.kind as 'party' | 'date'], t.kind === 'party' ? waitLabel(t) : t.title);
+    if (t.waitDate) parts.push(`${t.kind === 'party' ? '見込み' : 'この日から'} ${t.waitDate}`);
+    if (today && isOpen(t.status)) parts.push(`待ち${waitedDays(t.createdAt, today)}日`);
+    parts.push(t.kind === 'party' && t.status === 'done' ? '来た' : STATUS_LABEL[t.status]);
+    if (t.parentId !== null) parts.push(`親:${formatTaskCode(t.parentId)}`);
+    return parts.join(' ');
+  }
   parts.push(t.title);
   if (t.dueDate) parts.push(`締切 ${t.dueDate}${t.dueTime ? ` ${t.dueTime}` : ''}`);
   if (t.doDates.length) {
@@ -46,7 +56,9 @@ export function taskLine(t: Task, cats: Map<number, Category>, steps?: Map<numbe
   if (t.priority) parts.push(`優先:${PRIORITY_LABEL[t.priority]}`);
   parts.push(STATUS_LABEL[t.status]);
   const waitingOn = t.dependsOn.filter((d) => isOpen(d.status));
-  if (waitingOn.length) parts.push(`依存待ち:${waitingOn.map((d) => d.code).join(',')}`);
+  if (waitingOn.length) {
+    parts.push(`依存待ち:${waitingOn.map((d) => (isWait(d) ? `${d.code}(${WAIT_LABEL[d.kind as 'party' | 'date']} ${waitLabel(d)})` : d.code)).join(',')}`);
+  }
   else if (isOpen(t.status) && t.waitVia) parts.push(`依存待ち:親${t.waitVia.code}`);
   if (isContainer(t)) {
     parts.push(`シリーズ${t.children.done}/${t.children.total}`);
@@ -60,19 +72,24 @@ export function taskLine(t: Task, cats: Map<number, Category>, steps?: Map<numbe
   return parts.join(' ');
 }
 
-export function taskDetailText(t: TaskDetail, cats: Map<number, Category>): string {
-  const lines = [taskLine(t, cats)];
+const refText = (d: TaskDetail['dependsOn'][number]) =>
+  isWait(d)
+    ? `${d.code} ${WAIT_LABEL[d.kind as 'party' | 'date']} ${waitLabel(d)}（${d.kind === 'party' && d.status === 'done' ? '来た' : STATUS_LABEL[d.status]}）`
+    : `${d.code} ${d.title}（${STATUS_LABEL[d.status]}）`;
+
+export function taskDetailText(t: TaskDetail, cats: Map<number, Category>, today?: string): string {
+  const lines = [taskLine(t, cats, undefined, today)];
   if (t.parentTitle) lines.push(`親: ${t.parentTitle}`);
   if (t.recurrence) lines.push(`繰り返し: ${recurrenceText(t.recurrence)}`);
   if (t.dependsOn.length) {
-    lines.push(`先にやる: ${t.dependsOn.map((d) => `${d.code} ${d.title}（${STATUS_LABEL[d.status]}）`).join(' / ')}`);
+    lines.push(`先にやる: ${t.dependsOn.map(refText).join(' / ')}`);
   }
   if (t.dependents.length) {
-    lines.push(`後にやる: ${t.dependents.map((d) => `${d.code} ${d.title}（${STATUS_LABEL[d.status]}）`).join(' / ')}`);
+    lines.push(`${isWait(t) ? '止めている' : '後にやる'}: ${t.dependents.map(refText).join(' / ')}`);
   }
   if (t.childTasks.length) {
     lines.push('子タスク:');
-    for (const c of t.childTasks) lines.push(`  - ${taskLine(c, cats)}`);
+    for (const c of t.childTasks) lines.push(`  - ${taskLine(c, cats, undefined, today)}`);
   }
   if (t.legacyId) lines.push(`旧番号: ${t.legacyId}`);
   lines.push(`登録 ${t.createdAt.slice(0, 10)}${t.completedAt ? ` / 完了 ${t.completedAt.slice(0, 10)}` : ''}`);
@@ -117,6 +134,12 @@ export function todayText(v: TodayView, cats: Map<number, Category>): string {
       ? [
           `## シリーズの締切（7日以内・過ぎたものも）（${v.seriesDue.length}）`,
           ...v.seriesDue.map((t) => `- ${taskLine(t, cats, steps)}`),
+        ]
+      : []),
+    ...(v.nudge.length
+      ? [
+          `## 相手待ちの見込みを過ぎた（催促する？）（${v.nudge.length}）`,
+          ...v.nudge.map((t) => `- ${taskLine(t, cats, undefined, v.today)}`),
         ]
       : []),
     ...section('子が全部終わった（閉じる？）', v.closable),

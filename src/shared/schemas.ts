@@ -1,12 +1,13 @@
 // 入力の形。画面・API・MCP で共有する（設計の正= docs/design.md 3章）。
 
 import { z } from 'zod';
-import { NOTE_COLORS, STATUSES } from './constants.ts';
+import { NOTE_COLORS, STATUSES, TASK_KINDS } from './constants.ts';
 import { isValidDate } from './dates.ts';
 
 export * from './constants.ts';
 
 export const zStatus = z.enum(STATUSES);
+export const zTaskKind = z.enum(TASK_KINDS);
 export const zDate = z.string().refine(isValidDate, '日付は YYYY-MM-DD で');
 export const zTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '時刻は HH:MM で');
 export const zPriority = z.union([z.literal(1), z.literal(2), z.literal(3)]);
@@ -43,6 +44,12 @@ const taskFields = {
   dueTime: zTime.nullable(),
   estimateMin: z.number().int().positive().nullable(),
   notes: z.string().max(100_000),
+  /** 待ちのノードの種類（design 4-2b）。普通のタスクと待ちのノードは行き来できない（相手待ち⇔日付待ちは変えられる） */
+  kind: zTaskKind,
+  /** 相手待ちの相手 */
+  waitWho: z.string().trim().max(100).nullable(),
+  /** 相手待ち＝見込み日・日付待ち＝その日からできる */
+  waitDate: zDate.nullable(),
 };
 
 export const zTaskCreate = z.object({
@@ -55,6 +62,11 @@ export const zTaskCreate = z.object({
   dueTime: taskFields.dueTime.optional(),
   estimateMin: taskFields.estimateMin.optional(),
   notes: taskFields.notes.optional(),
+  kind: taskFields.kind.optional(),
+  waitWho: taskFields.waitWho.optional(),
+  waitDate: taskFields.waitDate.optional(),
+  /** このタスクの後にやるタスク（待ちのノードを作って、止めるタスクにすぐつなぐ） */
+  blocks: z.array(zId).optional(),
   doDates: z.array(zDoDate).optional(),
   dependsOn: z.array(zId).optional(),
   recurrence: zRecurrenceInput.optional(),
