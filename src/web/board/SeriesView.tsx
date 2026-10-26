@@ -12,7 +12,7 @@ import { formatTaskCode } from '../../shared/ids.ts';
 import { diffDays } from '../../shared/dates.ts';
 import { isWait } from '../../shared/series.ts';
 import type { Category, SeriesGraph, SeriesSummary, Task } from '../../shared/types.ts';
-import { waitedDays } from '../../shared/waits.ts';
+import { waitedDays, waitLabel } from '../../shared/waits.ts';
 import { WaitForm } from '../components/WaitForm.tsx';
 import { api, useSeries, useSeriesList, useWrite } from '../api.ts';
 import { useWideScreen } from '../media.ts';
@@ -784,7 +784,7 @@ function WaitBody({ t, today }: { t: Task; today: string }) {
       <div className={cx('truncate text-[13px] leading-snug', !open && 'text-zinc-500 dark:text-zinc-400', t.status === 'canceled' && 'line-through')}>
         {t.title}
       </div>
-      <div className="flex gap-2 text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+      <div className="flex gap-2 overflow-hidden whitespace-nowrap text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
         {t.kind === 'party' ? (
           <>
             {t.waitDate && <span className={cx(late && 'font-medium text-red-500')}>見込み{fmtDate(t.waitDate, today)}</span>}
@@ -793,7 +793,7 @@ function WaitBody({ t, today }: { t: Task; today: string }) {
         ) : (
           t.waitDate && (
             <>
-              <span>{fmtDate(t.waitDate, today)}から</span>
+              <span>{waitLabel(t, today)}</span>
               {open && <span>あと{diffDays(t.waitDate, today)}日</span>}
             </>
           )
