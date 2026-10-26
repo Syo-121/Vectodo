@@ -8,8 +8,8 @@ import type { Task } from '../../shared/types.ts';
 import { api, useAllTasks, useCategories, useSettings, useWrite, type AllParams } from '../api.ts';
 import { DayView } from '../board/DayView.tsx';
 import { KanbanView, AXES } from '../board/KanbanView.tsx';
-import { BottleneckView, MatrixView, PlanView, ReviewView } from '../board/ListViews.tsx';
-import { moveDoDate, planQueue, bottlenecks, projectList, type Axis } from '../board/logic.ts';
+import { BottleneckView, MatrixView, PlanView, ReviewView, WaitsView } from '../board/ListViews.tsx';
+import { moveDoDate, planQueue, bottlenecks, projectList, waitList, type Axis } from '../board/logic.ts';
 import { MonthView } from '../board/MonthView.tsx';
 import { ProjectsView } from '../board/ProjectsView.tsx';
 import { SeriesView } from '../board/SeriesView.tsx';
@@ -17,12 +17,12 @@ import { WeekView } from '../board/WeekView.tsx';
 import { FarNotice } from '../components/FarNotice.tsx';
 import { FilterBar } from '../components/FilterBar.tsx';
 import { applyFilter, EMPTY_FILTER, normalizeFilter, type TaskFilter } from '../filter.ts';
-import { forAction, forCalendar } from '../../shared/series.ts';
+import { forAction, forCalendar, isWait } from '../../shared/series.ts';
 import { hiddenFromPlan, splitFar } from '../horizon.ts';
 import { useLocalState } from '../storage.ts';
 import { addDays, clientToday, cx, isOpenTask } from '../util.ts';
 
-type View = 'kanban' | 'day' | 'week' | 'month' | 'projects' | 'series' | 'matrix' | 'plan' | 'bottleneck' | 'review';
+type View = 'kanban' | 'day' | 'week' | 'month' | 'projects' | 'series' | 'waits' | 'matrix' | 'plan' | 'bottleneck' | 'review';
 
 const VIEWS: [View, string][] = [
   ['kanban', 'カンバン'],
@@ -31,6 +31,7 @@ const VIEWS: [View, string][] = [
   ['month', '月'],
   ['projects', 'プロジェクト'],
   ['series', 'シリーズ'],
+  ['waits', '待ち'],
   ['matrix', '重要×緊急'],
   ['plan', '計画待ち'],
   ['bottleneck', 'ボトルネック'],
@@ -96,7 +97,8 @@ export function BoardPage() {
   };
   // 親の扱いはビューの種類で変える（design 4-3）: 並べるビュー＝親を外して締切を子へ／日付のビュー＝親は締切の印だけ／
   // ボトルネック・振り返り＝そのまま（依存のつながりと、終わったものを見るため）
-  const actionBase = withParents ? all : forAction(all);
+  // 待ちのノード（相手待ち・日付待ち）は手を付けるものではないので、並べるビューには出さない（「待ち」ビューで見る・design 4-2b）
+  const actionBase = withParents ? all.filter((t) => !isWait(t)) : forAction(all);
   const action = narrow(actionBase);
   const dated = narrow(withParents ? all : forCalendar(all));
   const raw = narrow(all);
@@ -140,6 +142,7 @@ export function BoardPage() {
   const badge: Partial<Record<View, number>> = {
     plan: planQueue(planned).length,
     bottleneck: bottlenecks(raw.withAllBlocked).length,
+    waits: waitList(all).length,
   };
   const pill = (active: boolean) =>
     cx(
@@ -159,7 +162,7 @@ export function BoardPage() {
         ))}
       </div>
 
-      {view !== 'series' && (
+      {view !== 'series' && view !== 'waits' && (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3 text-sm">
             {view === 'kanban' && (
@@ -239,6 +242,8 @@ export function BoardPage() {
         <ProjectsView projects={projects} today={today} categories={categories} />
       ) : view === 'series' ? (
         <SeriesView today={today} categories={categories} />
+      ) : view === 'waits' ? (
+        <WaitsView {...common} tasks={all} />
       ) : view === 'matrix' ? (
         <MatrixView {...common} tasks={listed} />
       ) : view === 'plan' ? (

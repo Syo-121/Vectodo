@@ -56,12 +56,12 @@ export const PRIORITY_RING: Record<number, string> = {
 };
 
 export function isOpenTask(t: Task): boolean {
-  return t.status === 'todo' || t.status === 'doing' || t.status === 'waiting';
+  return t.status === 'todo' || t.status === 'doing';
 }
 
-/** 依存待ち・待ちは薄く表示（design 4-2） */
+/** 依存待ちは薄く表示（design 4-2） */
 export function isDimmed(t: Task): boolean {
-  return isOpenTask(t) && (t.blocked || t.status === 'waiting');
+  return isOpenTask(t) && t.blocked;
 }
 
 export function cx(...xs: (string | false | null | undefined)[]): string {

@@ -42,10 +42,13 @@ function task(p: Partial<Task> = {}): Task {
     dependsOn: [],
     blocked: false,
     children: { total: 0, done: 0 },
+    kind: 'task',
+    waitWho: null,
+    waitDate: null,
     ...p,
   };
 }
-const ref = (t: Task) => ({ id: t.id, code: t.code, title: t.title, status: t.status });
+const ref = (t: Task) => ({ id: t.id, code: t.code, title: t.title, status: t.status, kind: t.kind, waitWho: t.waitWho, waitDate: t.waitDate });
 
 describe('緊急度', () => {
   it('締切までの日数で区切る', () => {
@@ -68,7 +71,6 @@ describe('カンバン', () => {
     expect(cols.map((x) => [x.key, x.tasks.map((t) => t.id)])).toEqual([
       ['todo', []],
       ['doing', [a.id]],
-      ['waiting', []],
       ['done', [d2.id, d1.id]],
     ]);
   });
@@ -82,7 +84,7 @@ describe('カンバン', () => {
     expect(cols.map((c) => c.label)).toEqual(['研究', '試験', 'カテゴリなし']);
   });
   it('列へ落としたときの変更・緊急度は不可', () => {
-    expect(columnPatch('status', 'waiting')).toEqual({ status: 'waiting' });
+    expect(columnPatch('status', 'doing')).toEqual({ status: 'doing' });
     expect(columnPatch('priority', '2')).toEqual({ priority: 2 });
     expect(columnPatch('priority', 'none')).toEqual({ priority: null });
     expect(columnPatch('category', '5')).toEqual({ categoryId: 5 });
@@ -167,8 +169,8 @@ describe('ボトルネック', () => {
     expect(list.map((x2) => x2.task.id)).toEqual([a.id, x.id]);
   });
 
-  it('状態が「待ち」のものは、連鎖が長くても後ろに回す', () => {
-    const w = task({ status: 'waiting' });
+  it('待ちのノードは、連鎖が長くても後ろに回す', () => {
+    const w = task({ kind: 'party' });
     const w1 = task({ dependsOn: [ref(w)] });
     const w2 = task({ dependsOn: [ref(w1)] });
     const r = task();

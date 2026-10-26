@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { parseMemoRef, parseNoteRef, parseTaskRef } from '../shared/ids.ts';
 import { zDate, zMemoBody, zPriority, zStatus, zTime } from '../shared/schemas.ts';
 import { NOTE_COLORS } from '../shared/constants.ts';
-import { nextSteps } from '../shared/series.ts';
+import { isWait, nextSteps } from '../shared/series.ts';
+import { dateWaitTitle } from '../shared/waits.ts';
 import type { Category } from '../shared/types.ts';
 import type { Services } from './api.ts';
 import { AppError, badRequest } from './errors.ts';
@@ -32,7 +33,9 @@ const zDoDates = z
 const taskFields = {
   title: z.string().trim().min(1).max(500).optional(),
   parent: zRef.nullable().optional().describe('親タスクの番号（子タスクにする）。null で親から外す'),
-  status: zStatus.optional().describe('todo=未着手 doing=進行中 waiting=待ち（他人・結果待ち） done=完了 canceled=中止'),
+  status: zStatus
+    .optional()
+    .describe('todo=未着手 doing=進行中 done=完了 canceled=中止。相手や日付を待っているときは状態ではなく add_wait で待ちを作ってつなぐ'),
   category: zCategoryRef.nullable().optional(),
   priority: zPriority.nullable().optional().describe('1=高 2=中 3=低'),
   due_date: zDate.nullable().optional().describe('締切日 YYYY-MM-DD'),
@@ -62,7 +65,7 @@ export function createMcpServer(s: Services): McpServer {
     if (!hit) throw badRequest(`カテゴリ「${r}」はない。いまあるのは: ${all.map((c) => c.name).join('・') || '（なし）'}`);
     return hit.id;
   };
-  const detail = (id: number) => text(taskDetailText(s.tasks.get(id), cats()));
+  const detail = (id: number) => text(taskDetailText(s.tasks.get(id), cats(), s.tasks.currentDate()));
 
   /** エラーは AI が読める文章で返す */
   const safe =
@@ -85,7 +88,7 @@ export function createMcpServer(s: Services): McpServer {
     'list_tasks',
     {
       description:
-        'タスクの一覧。view=today は「次にやること・期限切れ・今日やる（持ち越し含む）・締切間近7日・シリーズの締切・子が全部終わった親（閉じる？）・今日完了」、all は未完了の全件（include_done で完了・中止も）、inbox はタイトルだけで入った未整理のもの。子が残っている親は「シリーズ 0/7 次:T-155」（次＝いま着手できる子）と出る——親はまとめ役で、やることは子のほう。',
+        'タスクの一覧。view=today は「次にやること・期限切れ・今日やる（持ち越し含む）・締切間近7日・シリーズの締切・相手待ちの見込みを過ぎた（催促する？）・子が全部終わった親（閉じる？）・今日完了」、all は未完了の全件（include_done で完了・中止も）、inbox はタイトルだけで入った未整理のもの。子が残っている親は「シリーズ 0/7 次:T-155」（次＝いま着手できる子）と出る——親はまとめ役で、やることは子のほう。待ちのノードは「相手待ち 運営: 許可 見込み… 待ちN日」「日付待ち」と出る（list_waits も）。',
       inputSchema: {
         view: z.enum(['today', 'all', 'inbox']).default('today'),
         category: zCategoryRef.optional(),
@@ -121,7 +124,7 @@ export function createMcpServer(s: Services): McpServer {
           ts.map((t) => t.code),
         ]),
       );
-      return text(list.length ? list.map((t) => taskLine(t, c, steps)).join('\n') : '（該当なし）');
+      return text(list.length ? list.map((t) => taskLine(t, c, steps, s.tasks.currentDate())).join('\n') : '（該当なし）');
     }),
   );
 
@@ -160,7 +163,7 @@ export function createMcpServer(s: Services): McpServer {
         doDates: a.do_dates,
         dependsOn: a.depends_on?.map((d) => ref(d, '依存先の番号')),
       });
-      return text(`追加した:\n${taskDetailText(t, cats())}`);
+      return text(`追加した:\n${taskDetailText(t, cats(), s.tasks.currentDate())}`);
     }),
   );
 
@@ -179,6 +182,9 @@ export function createMcpServer(s: Services): McpServer {
           .nullable()
           .optional()
           .describe('実際にかかった時間（分）。完了のときに本人に聞いて入れる（見積の補正に使う）'),
+        wait_kind: z.enum(['party', 'date']).optional().describe('待ちのノードだけ: 相手待ち⇔日付待ちを切り替える'),
+        wait_who: z.string().trim().max(100).nullable().optional().describe('相手待ちの相手'),
+        wait_date: zDate.nullable().optional().describe('相手待ち＝見込み日・日付待ち＝その日からできる'),
       },
     },
     safe(({ id, ...a }) => {
@@ -193,8 +199,66 @@ export function createMcpServer(s: Services): McpServer {
         dueTime: a.due_time,
         estimateMin: a.estimate_min,
         notes: a.notes,
+        kind: a.wait_kind,
+        waitWho: a.wait_who,
+        waitDate: a.wait_date,
       });
-      return text(`更新した:\n${taskDetailText(t, cats())}`);
+      return text(`更新した:\n${taskDetailText(t, cats(), s.tasks.currentDate())}`);
+    }),
+  );
+
+  server.registerTool(
+    'add_wait',
+    {
+      description:
+        '待ちのノードを作って、止めるタスクにつなぐ（状態「待ち」の代わり）。kind=party は相手待ち（who＝相手・date＝見込み日。来たら update_task で status=done）、kind=date は日付待ち（date＝その日からできる。その日になったら自動で完了）。親とカテゴリは、省くと blocks の最初のタスクと同じにする（同じシリーズの図に出る）。見込み日を過ぎた相手待ちは list_tasks の今日に「催促する？」で出る。',
+      inputSchema: {
+        kind: z.enum(['party', 'date']),
+        blocks: z.array(zRef).min(1).describe('この待ちが終わるまで着手できないタスクの番号'),
+        title: z
+          .string()
+          .trim()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('何を待つか（例: "Discord の許可"）。相手待ちでは必須、日付待ちは省くと「11/1 になるまで」'),
+        who: z.string().trim().max(100).optional().describe('相手待ちの相手（例: "運営"）'),
+        date: zDate.optional().describe('相手待ち＝見込み日・日付待ち＝その日（必須）'),
+        parent: zRef.nullable().optional().describe('親タスクの番号（省くと blocks の最初のタスクの親）'),
+        notes: z.string().optional(),
+      },
+    },
+    safe((a) => {
+      if (a.kind === 'party' && !a.title) throw badRequest('相手待ちには title（何を待つか）が必要');
+      if (a.kind === 'date' && !a.date) throw badRequest('日付待ちには date（その日）が必要');
+      const t = s.tasks.create({
+        title: a.title ?? dateWaitTitle(a.date!),
+        kind: a.kind,
+        waitWho: a.who ?? null,
+        waitDate: a.date ?? null,
+        parentId: a.parent === undefined ? undefined : a.parent === null ? null : ref(a.parent, '親タスクの番号'),
+        notes: a.notes,
+        blocks: a.blocks.map((b) => ref(b, '止めるタスクの番号')),
+      });
+      return text(`追加した:\n${taskDetailText(t, cats(), s.tasks.currentDate())}`);
+    }),
+  );
+
+  server.registerTool(
+    'list_waits',
+    {
+      description: '待ちの一覧: 未完了の相手待ち・日付待ちと、それぞれが止めているタスク（誰に何を待っているかの横断）。',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    safe(() => {
+      const c = cats();
+      const today = s.tasks.currentDate();
+      const lines = s.tasks.waits().map(({ wait, blocks }) => {
+        const stops = blocks.filter((b) => !isWait(b)).map((b) => `${b.code} ${b.title}`);
+        return `- ${taskLine(wait, c, undefined, today)}${stops.length ? `\n    止めている: ${stops.join(' / ')}` : ''}`;
+      });
+      return text(lines.length ? lines.join('\n') : '（待ちはない）');
     }),
   );
 

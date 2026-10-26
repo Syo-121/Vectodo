@@ -45,17 +45,19 @@ function task(p: Partial<Task> = {}): Task {
     dependsOn: [],
     blocked: false,
     children: { total: 0, done: 0 },
+    kind: 'task',
+    waitWho: null,
+    waitDate: null,
     ...p,
   };
 }
 
 describe('先の分を隠す（design 4-9）', () => {
-  it('締切（無ければ最初のやる日）が今日＋日数より先の、未着手・待ちだけを隠す', () => {
+  it('締切（無ければ最初のやる日）が今日＋日数より先の、未着手だけを隠す', () => {
     expect(isFar(task({ dueDate: '2026-10-28' }), CATS, TODAY)).toBe(false); // ちょうど14日後は出す
     expect(isFar(task({ dueDate: '2026-10-29' }), CATS, TODAY)).toBe(true);
     expect(isFar(task({ doDates: [{ date: '2026-11-30', minutes: null }] }), CATS, TODAY)).toBe(true);
     expect(isFar(task({}), CATS, TODAY)).toBe(false); // 日付なしは隠さない
-    expect(isFar(task({ dueDate: '2026-12-01', status: 'waiting' }), CATS, TODAY)).toBe(true);
     expect(isFar(task({ dueDate: '2026-12-01', status: 'doing' }), CATS, TODAY)).toBe(false); // 手を付けているものは出す
     expect(isFar(task({ dueDate: '2026-12-01', status: 'done' }), CATS, TODAY)).toBe(false);
     expect(isFar(task({ dueDate: '2026-12-01', categoryId: 2 }), CATS, TODAY)).toBe(false); // 設定なしのカテゴリ

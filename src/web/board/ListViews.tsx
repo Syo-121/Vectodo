@@ -1,12 +1,13 @@
-// 一覧型のビュー（design 7-8）: 重要×緊急・計画待ち・ボトルネック・振り返り。
+// 一覧型のビュー（design 7-8）: 重要×緊急・計画待ち・待ち・ボトルネック・振り返り。
 
 import { isOpen } from '../../shared/constants.ts';
+import { isWait } from '../../shared/series.ts';
 import type { Category, Task } from '../../shared/types.ts';
 import { QuickActions } from '../components/QuickActions.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
 import { useOpenTask } from '../nav.ts';
 import { cx, fmtDate, fmtSpan } from '../util.ts';
-import { bottlenecks, byPriorityDue, planQueue, quadrantOf, reviewDays } from './logic.ts';
+import { bottlenecks, byPriorityDue, planQueue, quadrantOf, reviewDays, waitList } from './logic.ts';
 
 interface Common {
   tasks: Task[];
@@ -72,6 +73,43 @@ export function PlanView({ tasks, today, categories }: Common) {
           />
         ))}
       </Box>
+    </div>
+  );
+}
+
+/** 待ち（design 4-2b）: 誰に何を待っているか。相手待ち（見込み日の早い順）と日付待ち、それぞれが止めているタスク */
+export function WaitsView({ tasks, today, categories }: Common) {
+  const list = waitList(tasks);
+  const openTask = useOpenTask();
+  const party = list.filter((w) => w.wait.kind === 'party');
+  const date = list.filter((w) => w.wait.kind === 'date');
+  const group = (title: string, note: string, items: typeof list) => (
+    <Box title={title} note={note} count={items.length}>
+      {items.map((w) => (
+        <div key={w.wait.id} className="border-b border-zinc-200/70 last:border-b-0 dark:border-zinc-800">
+          <TaskRow task={w.wait} today={today} categories={categories} showParent />
+          {w.blocks.length > 0 && (
+            <ul className="space-y-0.5 px-3 pb-2.5 pl-11 text-xs text-zinc-500">
+              {w.blocks.map((b) => (
+                <li key={b.id}>
+                  <button type="button" onClick={() => openTask(b.id)} className="text-left hover:underline">
+                    → 止めている <span className="text-zinc-400">{b.code}</span> {b.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+    </Box>
+  );
+  return (
+    <div className="space-y-3 px-4 pb-4">
+      <p className="text-xs text-zinc-500">
+        相手や日付を待っているもの。来たら丸を押して済みにする（日付待ちはその日になると自動で済む）。待ちはタスクの詳細の「先にやる」か、シリーズの図から足せる。
+      </p>
+      {group('相手待ち', '見込みの早い順', party)}
+      {group('日付待ち', 'その日になったら自動で済む', date)}
     </div>
   );
 }

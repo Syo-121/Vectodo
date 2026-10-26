@@ -3,11 +3,15 @@
 // 日付の画面（日・週・月）では、親は締切の印だけにする（やる日は子に付ける）。
 // 子が全部終わった親は並べる画面から外し、「閉じる？」と聞く——ただし、いちばん上の親で締切もやる日も無いもの
 // （続いていく開発のプロジェクトなど）は黙って残す。中間の親（機能・段階）は締切が無くても聞く。
-// 祖先が依存待ち・待ちの子孫は、サーバが blocked（＋ waitVia）にして返す（design 4-2）。
+// 祖先が依存待ちの子孫は、サーバが blocked（＋ waitVia）にして返す（design 4-2）。
+// 待ちのノード（相手待ち・日付待ち・design 4-2b）は手を付けるものではないので、着手できる子にも行動の画面にも入れない。
 // サーバ（今日の画面・MCP）と画面で同じものを使う純粋関数。
 
 import { isOpen } from './constants.ts';
 import type { Task } from './types.ts';
+
+/** 待ちのノード（相手待ち・日付待ち） */
+export const isWait = (t: { kind: Task['kind'] }): boolean => t.kind !== 'task';
 
 /** 子が残っている親（中身は子のほう） */
 export const isContainer = (t: Task): boolean => isOpen(t.status) && t.children.total > t.children.done;
@@ -21,7 +25,7 @@ export const askToClose = (t: Task): boolean =>
   isFinishedSeries(t) && (t.dueDate !== null || t.doDates.length > 0 || t.parentId !== null);
 
 /** 今すぐ手を付けられる */
-export const canStart = (t: Task): boolean => (t.status === 'todo' || t.status === 'doing') && !t.blocked;
+export const canStart = (t: Task): boolean => isOpen(t.status) && !t.blocked && !isWait(t);
 
 const dueKey = (t: Task) => `${t.dueDate} ${t.dueTime ?? '99:99'}`;
 
@@ -45,7 +49,8 @@ export function nextSteps(tasks: Task[]): Map<number, Task[]> {
 /**
  * 行動の画面用: 子が残っている親と、子が全部終わった親（閉じるかどうかは今日の「閉じる？」で聞く）を外し、
  * 締切の無い「いま着手できる子」に、親（さらに上の親も）の締切のうちいちばん早いものを受け継がせる（dueFrom に親の印）。
- * 待ち・依存待ちの子（祖先が待っている子孫も）は受け継がない——手を付けられるようになったら受け継ぐ。自分の締切がある子はそのまま。
+ * 依存待ちの子（祖先が待っている子孫も）は受け継がない——手を付けられるようになったら受け継ぐ。自分の締切がある子はそのまま。
+ * 待ちのノードは外す（待ちのビューとシリーズの図で見る）。
  */
 export function forAction(tasks: Task[]): Task[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -60,7 +65,7 @@ export function forAction(tasks: Task[]): Task[] {
     return best;
   };
   return tasks
-    .filter((t) => !isContainer(t) && !isFinishedSeries(t))
+    .filter((t) => !isContainer(t) && !isFinishedSeries(t) && !isWait(t))
     .map((t) => {
       if (t.dueDate || !canStart(t)) return t;
       const p = inherited(t);

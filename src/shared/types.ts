@@ -1,6 +1,6 @@
 // API が返す形。画面と MCP で共有する。
 
-import type { NoteColor } from './constants.ts';
+import type { NoteColor, TaskKind } from './constants.ts';
 import type { Status } from './schemas.ts';
 
 export interface TaskRef {
@@ -8,6 +8,12 @@ export interface TaskRef {
   code: string;
   title: string;
   status: Status;
+  /** 待ちのノードなら party・date（design 4-2b） */
+  kind: TaskKind;
+  /** 相手待ちの相手 */
+  waitWho: string | null;
+  /** 相手待ち＝見込み日・日付待ち＝その日 */
+  waitDate: string | null;
 }
 
 export interface Recurrence {
@@ -28,6 +34,12 @@ export interface Task {
   position: number;
   title: string;
   status: Status;
+  /** task＝普通のタスク・party＝相手待ち・date＝日付待ち（design 4-2b） */
+  kind: TaskKind;
+  /** 相手待ちの相手 */
+  waitWho: string | null;
+  /** 相手待ち＝見込み日・日付待ち＝その日からできる（その日になったらサーバが完了にする） */
+  waitDate: string | null;
   categoryId: number | null;
   priority: 1 | 2 | 3 | null;
   dueDate: string | null;
@@ -45,9 +57,9 @@ export interface Task {
   doDates: { date: string; minutes: number | null; start?: string | null }[];
   /** 先にやるタスク（完了・中止済みも含む） */
   dependsOn: TaskRef[];
-  /** 依存先に未完了が残っている、または祖先が依存待ち・待ち（＝依存待ち・design 4-2） */
+  /** 依存先に未完了が残っている、または祖先が依存待ち（＝依存待ち・design 4-2） */
   blocked: boolean;
-  /** 祖先（親・その上）が依存待ちか「待ち」で手を付けられないとき、自分で待っている祖先のうちいちばん近いもの（＝待たせている元） */
+  /** 祖先（親・その上）が依存待ちで手を付けられないとき、自分で待っている祖先のうちいちばん近いもの（＝待たせている元） */
   waitVia?: TaskRef;
   /** 子の進み具合（中止は数えない） */
   children: { total: number; done: number };
@@ -74,8 +86,10 @@ export interface TodayView {
   doneToday: Task[];
   /** 着手できるものを「次にやる順」に並べたもの（design 4-10）。先頭3件が「次にやること」 */
   ranked: NextItem[];
-  /** 待ち・依存待ちで、7日以内に締切があるか、やる日が今日までのもの */
+  /** 依存待ちで、7日以内に締切があるか、やる日が今日までのもの */
   waiting: Task[];
+  /** 見込み日を過ぎた相手待ち（「催促する？」・design 4-2b）。見込み日の古い順 */
+  nudge: Task[];
   /** 今日が締切で時刻のある未完了（子が残る親も）。時刻順。今日の流れ（design 4-11）に締切の印として並べる */
   deadlines: Task[];
   /** 今日のやる日に時刻がある未完了（今日の流れの空きに置いたもの）。時刻順 */

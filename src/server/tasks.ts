@@ -11,9 +11,9 @@ import {
   type TaskCreateInput,
   type TaskPatchInput,
 } from '../shared/schemas.ts';
-import { TOP_SERIES_TITLE } from '../shared/constants.ts';
-import { rankNext, waitingSoon } from '../shared/next.ts';
-import { askToClose, isContainer, isFinishedSeries, nextSteps } from '../shared/series.ts';
+import { TOP_SERIES_TITLE, type TaskKind } from '../shared/constants.ts';
+import { overdueWaits, rankNext, waitingSoon } from '../shared/next.ts';
+import { askToClose, isContainer, isFinishedSeries, isWait, nextSteps } from '../shared/series.ts';
 import type {
   Recurrence,
   SeriesGraph,
@@ -32,6 +32,9 @@ interface TaskRow {
   position: number;
   title: string;
   status: Status;
+  kind: TaskKind;
+  wait_who: string | null;
+  wait_date: string | null;
   category_id: number | null;
   priority: 1 | 2 | 3 | null;
   due_date: string | null;
@@ -56,7 +59,7 @@ interface RecurrenceRow {
   active: number;
 }
 
-const OPEN_SQL = `('todo', 'doing', 'waiting')`;
+const OPEN_SQL = `('todo', 'doing')`;
 /** アーカイブしたカテゴリのタスクは、今日・一覧・ボードに出さない（design 4-6） */
 const NOT_ARCHIVED_SQL = `(t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE archived = 1))`;
 
@@ -121,13 +124,14 @@ export class TaskService {
   // ───────────── 読み取り
 
   get(id: number): TaskDetail {
+    this.settleDateWaits();
     const [task] = this.hydrate([this.row(id)]);
     const dependents = this.db
       .prepare(
-        `SELECT t.id, t.title, t.status FROM dependencies d JOIN tasks t ON t.id = d.task_id
+        `SELECT ${REF_COLS} FROM dependencies d JOIN tasks t ON t.id = d.task_id
          WHERE d.depends_on_id = ? ORDER BY t.id`,
       )
-      .all(id) as { id: number; title: string; status: Status }[];
+      .all(id) as unknown as RefRow[];
     const childTasks = this.hydrate(
       this.rows('SELECT * FROM tasks WHERE parent_id = ? ORDER BY position, id', [id]),
     );
@@ -147,11 +151,12 @@ export class TaskService {
   }
 
   today(): TodayView {
+    this.settleDateWaits();
     const today = this.clock.today();
     const soon = addDays(today, 7);
     const tasks = this.hydrate(
       this.rows(
-        `SELECT t.* FROM tasks t WHERE t.status IN ${OPEN_SQL} AND ${NOT_ARCHIVED_SQL} AND (
+        `SELECT t.* FROM tasks t WHERE t.status IN ${OPEN_SQL} AND t.kind = 'task' AND ${NOT_ARCHIVED_SQL} AND (
            (t.due_date IS NOT NULL AND t.due_date <= ?)
            OR EXISTS (SELECT 1 FROM task_dates d WHERE d.task_id = t.id AND d.date <= ?))`,
         [soon, today],
@@ -168,6 +173,7 @@ export class TaskService {
       doneToday: [],
       ranked: rankNext(open, today),
       waiting: waitingSoon(open, today),
+      nudge: overdueWaits(open, today),
       deadlines: open
         .filter((t) => t.dueDate === today && t.dueTime !== null)
         .sort((a, b) => a.dueTime!.localeCompare(b.dueTime!) || a.id - b.id),
@@ -201,7 +207,8 @@ export class TaskService {
     for (const t of view.seriesDue) view.steps[t.id] = (steps.get(t.id) ?? []).map((c) => c.code);
     view.doneToday = this.hydrate(
       this.rows(
-        `SELECT t.* FROM tasks t WHERE t.status = 'done' AND substr(t.completed_at, 1, 10) = ? AND ${NOT_ARCHIVED_SQL}
+        `SELECT t.* FROM tasks t WHERE t.status = 'done' AND t.kind = 'task' AND substr(t.completed_at, 1, 10) = ?
+           AND ${NOT_ARCHIVED_SQL}
          ORDER BY t.completed_at DESC`,
         [today],
       ),
@@ -209,8 +216,34 @@ export class TaskService {
     return view;
   }
 
+  /** 今日の日付（MCP の表記で「待ち N日」を数える） */
+  currentDate(): string {
+    return this.clock.today();
+  }
+
+  /**
+   * 待ちの一覧（design 4-2b）: 未完了の相手待ち・日付待ちと、それぞれが止めているタスク。
+   * 相手待ち（見込み日の早い順・見込みなしは後ろ）→ 日付待ち（日付順）
+   */
+  waits(): { wait: Task; blocks: TaskRef[] }[] {
+    this.settleDateWaits();
+    const list = this.hydrate(
+      this.rows(`SELECT t.* FROM tasks t WHERE t.kind <> 'task' AND t.status IN ${OPEN_SQL} AND ${NOT_ARCHIVED_SQL}`),
+    ).sort(
+      (a, b) =>
+        Number(a.kind === 'date') - Number(b.kind === 'date') ||
+        (a.waitDate ?? '9999-99-99').localeCompare(b.waitDate ?? '9999-99-99') ||
+        a.id - b.id,
+    );
+    const blocks = this.db.prepare(
+      `SELECT ${REF_COLS} FROM dependencies d JOIN tasks t ON t.id = d.task_id WHERE d.depends_on_id = ? ORDER BY t.id`,
+    );
+    return list.map((wait) => ({ wait, blocks: (blocks.all(wait.id) as unknown as RefRow[]).map(toRef) }));
+  }
+
   /** 一覧（木構造は画面側で組む） */
   all(opts: ListOptions = {}): Task[] {
+    this.settleDateWaits();
     const where: string[] = [];
     const params: Param[] = [];
     let status: string | null = null;
@@ -251,9 +284,10 @@ export class TaskService {
 
   /** 未整理＝トップレベルで、カテゴリ・やる日・締切がどれも空の未完了タスク */
   inbox(): Task[] {
+    this.settleDateWaits();
     return this.hydrate(
       this.rows(
-        `SELECT t.* FROM tasks t WHERE t.status IN ${OPEN_SQL}
+        `SELECT t.* FROM tasks t WHERE t.status IN ${OPEN_SQL} AND t.kind = 'task'
            AND t.parent_id IS NULL AND t.category_id IS NULL AND t.due_date IS NULL
            AND NOT EXISTS (SELECT 1 FROM task_dates d WHERE d.task_id = t.id)
          ORDER BY t.created_at DESC, t.id DESC`,
@@ -266,6 +300,7 @@ export class TaskService {
    * 「親なし」（id 0）は、いちばん上の段のタスクどうしに依存があるときだけ出す
    */
   seriesList(): SeriesSummary[] {
+    this.settleDateWaits();
     const parents = this.hydrate(
       this.rows(
         `SELECT t.* FROM tasks t WHERE EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id) AND ${NOT_ARCHIVED_SQL}`,
@@ -309,8 +344,8 @@ export class TaskService {
             categoryId: null,
             dueDate: null,
             children: {
-              total: top.nodes.filter((t) => t.status !== 'canceled').length,
-              done: top.nodes.filter((t) => t.status === 'done').length,
+              total: top.nodes.filter((t) => t.status !== 'canceled' && !isWait(t)).length,
+              done: top.nodes.filter((t) => t.status === 'done' && !isWait(t)).length,
             },
             edges: top.edges.length,
           },
@@ -321,6 +356,7 @@ export class TaskService {
 
   /** シリーズの図の材料（v4）。id 0 は「親なし」 */
   series(id: number): SeriesGraph {
+    this.settleDateWaits();
     if (id === 0) return { parent: null, ...this.topLevelGraph() };
     const [parent] = this.hydrate([this.row(id)]);
     const nodes = this.hydrate(this.rows('SELECT * FROM tasks WHERE parent_id = ? ORDER BY position, id', [id]));
@@ -372,8 +408,11 @@ export class TaskService {
   create(input: TaskCreateInput, opts: { id?: number; legacyId?: string } = {}): TaskDetail {
     return transaction(this.db, () => {
       const now = this.clock.now();
-      const parentId = input.parentId ?? null;
-      let categoryId = input.categoryId;
+      // 止めるタスクから作った待ちのノードは、そのタスクと同じ親・カテゴリに置く（同じシリーズの図に出るように）
+      const first = input.kind && input.kind !== 'task' && input.blocks?.length ? this.row(input.blocks[0]!, '後にやるタスク') : null;
+      const parentId = input.parentId !== undefined ? input.parentId : (first?.parent_id ?? null);
+      let categoryId =
+        input.categoryId !== undefined ? input.categoryId : first && input.parentId === undefined ? first.category_id : undefined;
       if (parentId !== null) {
         const parent = this.row(parentId, '親タスク');
         if (categoryId === undefined) categoryId = parent.category_id;
@@ -381,13 +420,23 @@ export class TaskService {
       if (categoryId != null) this.assertCategory(categoryId);
       if (input.dueTime && !input.dueDate) throw badRequest('締切時刻だけは入れられない（締切日も入れて）');
 
-      const status = input.status ?? 'todo';
+      const kind = input.kind ?? 'task';
+      const waitDate = kind === 'task' ? null : (input.waitDate ?? null);
+      if (kind !== 'task') {
+        if (input.dueDate || input.doDates?.length || input.recurrence) {
+          throw badRequest('待ちのノードには締切・やる日・繰り返しを付けない（見込み日・その日は waitDate に）');
+        }
+        if (kind === 'date' && !waitDate) throw badRequest('日付待ちには、その日（waitDate）を入れて');
+      }
+      let status = input.status ?? 'todo';
+      if (kind === 'date' && status !== 'canceled') status = waitDate! <= this.clock.today() ? 'done' : 'todo';
       const cols = [
-        'parent_id', 'position', 'title', 'status', 'category_id', 'priority', 'due_date', 'due_time',
-        'estimate_min', 'notes', 'legacy_id', 'created_at', 'updated_at', 'completed_at',
+        'parent_id', 'position', 'title', 'status', 'kind', 'wait_who', 'wait_date', 'category_id', 'priority',
+        'due_date', 'due_time', 'estimate_min', 'notes', 'legacy_id', 'created_at', 'updated_at', 'completed_at',
       ];
       const vals: Param[] = [
-        parentId, this.nextPosition(parentId), input.title.trim(), status, categoryId ?? null,
+        parentId, this.nextPosition(parentId), input.title.trim(), status, kind,
+        kind === 'party' ? input.waitWho?.trim() || null : null, waitDate, categoryId ?? null,
         input.priority ?? null, input.dueDate ?? null, input.dueTime ?? null, input.estimateMin ?? null,
         input.notes ?? '', opts.legacyId ?? null, now, now, status === 'done' ? now : null,
       ];
@@ -402,6 +451,11 @@ export class TaskService {
       const id = Number(res.lastInsertRowid);
       if (input.doDates?.length) this.writeDoDates(id, input.doDates);
       for (const dep of input.dependsOn ?? []) this.insertDependency(id, dep);
+      for (const after of input.blocks ?? []) {
+        this.row(after, '後にやるタスク');
+        this.insertDependency(after, id);
+        this.touch(after);
+      }
       if (input.recurrence) this.writeRecurrence(id, input.recurrence);
       return this.get(id);
     });
@@ -441,6 +495,24 @@ export class TaskService {
       if (dueTime && !dueDate) throw badRequest('締切時刻だけは入れられない（締切日も入れて）');
       if (dueDate !== cur.due_date) set('due_date', dueDate);
       if (dueTime !== cur.due_time) set('due_time', dueTime);
+
+      // 待ちのノード（design 4-2b）: 普通のタスクとは行き来しない。日付待ちの完了は、その日から決まる
+      const kind = patch.kind ?? cur.kind;
+      if ((kind === 'task') !== (cur.kind === 'task')) {
+        throw badRequest(cur.kind === 'task' ? '普通のタスクを待ちのノードには変えられない（待ちを新しく作ってつなぐ）' : '待ちのノードは普通のタスクに変えられない');
+      }
+      if (kind !== cur.kind) set('kind', kind);
+      if (kind !== 'task') {
+        const waitWho = kind === 'party' ? (patch.waitWho !== undefined ? patch.waitWho?.trim() || null : cur.wait_who) : null;
+        const waitDate = patch.waitDate !== undefined ? patch.waitDate : cur.wait_date;
+        if (kind === 'date' && !waitDate) throw badRequest('日付待ちには、その日（waitDate）を入れて');
+        if (waitWho !== cur.wait_who) set('wait_who', waitWho);
+        if (waitDate !== cur.wait_date) set('wait_date', waitDate);
+        if (patch.status === undefined && cur.status !== 'canceled') {
+          if (kind === 'date') patch = { ...patch, status: waitDate! <= this.clock.today() ? 'done' : 'todo' };
+          else if (cur.kind === 'date' && cur.status === 'done') patch = { ...patch, status: 'todo' };
+        }
+      }
 
       let spawnNext = false;
       if (patch.status !== undefined && patch.status !== cur.status) {
@@ -497,7 +569,7 @@ export class TaskService {
       this.row(parentId);
       const kids = (
         this.db
-          .prepare(`SELECT id FROM tasks WHERE parent_id = ? AND status <> 'canceled' ORDER BY position, id`)
+          .prepare(`SELECT id FROM tasks WHERE parent_id = ? AND status <> 'canceled' AND kind = 'task' ORDER BY position, id`)
           .all(parentId) as { id: number }[]
       ).map((r) => r.id);
       const exists = this.db.prepare('SELECT 1 FROM dependencies WHERE task_id = ? AND depends_on_id = ?');
@@ -577,6 +649,16 @@ export class TaskService {
   }
 
   // ───────────── 内部
+
+  /** その日になった日付待ちを完了にする（design 4-2b）。読み取りの前に毎回呼ぶ（安い UPDATE 1本） */
+  private settleDateWaits(): void {
+    this.db
+      .prepare(
+        `UPDATE tasks SET status = 'done', completed_at = wait_date || 'T00:00:00+09:00', updated_at = ?
+         WHERE kind = 'date' AND status IN ${OPEN_SQL} AND wait_date <= ?`,
+      )
+      .run(this.clock.now(), this.clock.today());
+  }
 
   private rows(sql: string, params: Param[] = []): TaskRow[] {
     return this.db.prepare(sql).all(...params) as unknown as TaskRow[];
@@ -758,10 +840,10 @@ export class TaskService {
     const deps = new Map<number, TaskRef[]>();
     for (const d of this.db
       .prepare(
-        `SELECT d.task_id, t.id, t.title, t.status FROM dependencies d JOIN tasks t ON t.id = d.depends_on_id
+        `SELECT d.task_id, ${REF_COLS} FROM dependencies d JOIN tasks t ON t.id = d.depends_on_id
          WHERE d.task_id IN (${ph}) ORDER BY t.id`,
       )
-      .all(...ids) as { task_id: number; id: number; title: string; status: Status }[]) {
+      .all(...ids) as unknown as (RefRow & { task_id: number })[]) {
       deps.set(d.task_id, [...(deps.get(d.task_id) ?? []), toRef(d)]);
     }
 
@@ -769,13 +851,13 @@ export class TaskService {
     for (const k of this.db
       .prepare(
         `SELECT parent_id, COUNT(*) AS total, SUM(status = 'done') AS done FROM tasks
-         WHERE parent_id IN (${ph}) AND status <> 'canceled' GROUP BY parent_id`,
+         WHERE parent_id IN (${ph}) AND status <> 'canceled' AND kind = 'task' GROUP BY parent_id`,
       )
       .all(...ids) as { parent_id: number; total: number; done: number }[]) {
       kids.set(k.parent_id, { total: k.total, done: k.done ?? 0 });
     }
 
-    // 祖先（親・その上）が依存待ちか「待ち」なら、子孫も手を付けられない（design 4-2・4-3）。いちばん近いその祖先を覚える
+    // 祖先（親・その上）が依存待ちなら、子孫も手を付けられない（design 4-2・4-3）。いちばん近いその祖先を覚える
     const waitVia = new Map<number, TaskRef>();
     for (const a of this.db
       .prepare(
@@ -784,13 +866,13 @@ export class TaskService {
            UNION ALL
            SELECT up.task_id, p.parent_id, up.depth + 1 FROM up JOIN tasks p ON p.id = up.anc_id
            WHERE p.parent_id IS NOT NULL AND up.depth < 20)
-         SELECT up.task_id, a.id, a.title, a.status FROM up JOIN tasks a ON a.id = up.anc_id
-         WHERE a.status IN ${OPEN_SQL} AND (a.status = 'waiting' OR EXISTS (
+         SELECT up.task_id, ${REF_COLS.replaceAll('t.', 'a.')} FROM up JOIN tasks a ON a.id = up.anc_id
+         WHERE a.status IN ${OPEN_SQL} AND EXISTS (
            SELECT 1 FROM dependencies d JOIN tasks x ON x.id = d.depends_on_id
-           WHERE d.task_id = a.id AND x.status IN ${OPEN_SQL}))
+           WHERE d.task_id = a.id AND x.status IN ${OPEN_SQL})
          ORDER BY up.task_id, up.depth`,
       )
-      .all(...ids) as { task_id: number; id: number; title: string; status: Status }[]) {
+      .all(...ids) as unknown as (RefRow & { task_id: number })[]) {
       if (!waitVia.has(a.task_id)) waitVia.set(a.task_id, toRef(a));
     }
 
@@ -825,6 +907,9 @@ export class TaskService {
         position: r.position,
         title: r.title,
         status: r.status,
+        kind: r.kind,
+        waitWho: r.wait_who,
+        waitDate: r.wait_date,
         categoryId: r.category_id,
         priority: r.priority,
         dueDate: r.due_date,
@@ -849,6 +934,18 @@ export class TaskService {
 
 const startOn = (t: Task, date: string) => t.doDates.find((d) => d.date === date)?.start ?? '';
 
-function toRef(r: { id: number; title: string; status: Status }): TaskRef {
-  return { id: r.id, code: formatTaskCode(r.id), title: r.title, status: r.status };
+/** 依存の相手（TaskRef）に要る列。t はタスクの表の別名 */
+const REF_COLS = 't.id, t.title, t.status, t.kind, t.wait_who, t.wait_date';
+type RefRow = Pick<TaskRow, 'id' | 'title' | 'status' | 'kind' | 'wait_who' | 'wait_date'>;
+
+function toRef(r: RefRow): TaskRef {
+  return {
+    id: r.id,
+    code: formatTaskCode(r.id),
+    title: r.title,
+    status: r.status,
+    kind: r.kind,
+    waitWho: r.wait_who,
+    waitDate: r.wait_date,
+  };
 }

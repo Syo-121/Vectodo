@@ -80,7 +80,9 @@ const siteB = add({ title: 'デザインの方向を決める', parentId: site, 
 const siteC = add({ title: 'トップページを作る', parentId: site, estimateMin: 180, dependsOn: [siteB], doDates: on(T, '10:30', 120) });
 const siteD = add({ title: '記事ページを作る', parentId: site, estimateMin: 120, dependsOn: [siteB] });
 const siteE = add({ title: 'ダークモードに対応する', parentId: site, estimateMin: 60, dependsOn: [siteC, siteD] });
-add({ title: '公開して告知する', parentId: site, estimateMin: 30, dependsOn: [siteE], dueDate: d(12) });
+const siteF = add({ title: '公開して告知する', parentId: site, estimateMin: 30, dependsOn: [siteE], dueDate: d(12) });
+// 相手待ち（design 4-2b）: 親は止めるタスクと同じになる
+add({ title: 'ドメインの移管の完了', kind: 'party', waitWho: '登録業者', waitDate: d(3), blocks: [siteF] });
 at(T);
 finish(siteA, 4, 25);
 finish(siteB, 1, 90);
@@ -104,7 +106,9 @@ const moveA = add({ title: '物件を3つに絞る', parentId: move, estimateMin
 const moveB = add({ title: '内見を予約する', parentId: move, estimateMin: 15, dependsOn: [moveA], doDates: on(T) });
 const moveC = add({ title: '申し込み・契約', parentId: move, estimateMin: 120, dependsOn: [moveB], dueDate: d(10) });
 add({ title: '荷造り', parentId: move, estimateMin: 240, dependsOn: [moveC] });
-add({ title: '住所変更の手続き', parentId: move, estimateMin: 60, dependsOn: [moveC] });
+const moveE = add({ title: '住所変更の手続き', parentId: move, estimateMin: 60, dependsOn: [moveC] });
+// 日付待ち: その日になったら自動で済みになる
+add({ title: '入居日', kind: 'date', waitDate: d(20), blocks: [moveE] });
 add({ title: '粗大ゴミの回収を申し込む', parentId: move, estimateMin: 15, dependsOn: [moveC] });
 at(T);
 finish(moveA, 2, 75);
@@ -117,7 +121,11 @@ add({ title: '図書館の本を返す', categoryId: life, dueDate: d(1), estima
 // 移動中にやる（予定に重ねて置く＝ながら）
 add({ title: 'シフトの希望を出す', categoryId: work, dueDate: d(3), estimateMin: 10, doDates: on(T, '12:45', 10) });
 add({ title: '新人向けの手順書を直す', categoryId: work, estimateMin: 60, doDates: on(d(2)) });
-add({ title: '店長からの資料待ち', categoryId: work, status: 'waiting' });
+// 見込み日を過ぎた相手待ち（今日に「催促する？」で出る）
+at(d(-5));
+const training = add({ title: '研修の進め方をまとめる', categoryId: work, estimateMin: 90, dueDate: d(9) });
+add({ title: '去年の研修資料', kind: 'party', waitWho: '店長', waitDate: d(-1), blocks: [training] });
+at(d(-3));
 add({ title: 'ポートフォリオに作品を追加する', categoryId: dev, dueDate: d(14), estimateMin: 90 });
 add({ title: 'Raspberry Pi で温湿度ロガーを作る', categoryId: hobby, priority: 3, estimateMin: 240 });
 add({ title: '積読を1冊読む', categoryId: hobby, priority: 3 });

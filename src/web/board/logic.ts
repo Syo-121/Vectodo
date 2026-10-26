@@ -4,7 +4,7 @@ import type { TaskPatchInput } from '../../shared/schemas.ts';
 import type { Category, OverlayEvent, Task } from '../../shared/types.ts';
 import { addDays, daysInMonth, diffDays, isoWeekday } from '../../shared/dates.ts';
 import { isOpen } from '../../shared/constants.ts';
-import { isFinishedSeries, nextSteps } from '../../shared/series.ts';
+import { isFinishedSeries, isWait, nextSteps } from '../../shared/series.ts';
 
 export type Axis = 'status' | 'urgency' | 'priority' | 'category';
 
@@ -67,7 +67,6 @@ export function kanbanColumns(tasks: Task[], axis: Axis, today: string, categori
       return [
         col('todo', '未着手', open.filter((t) => t.status === 'todo')),
         col('doing', '進行中', open.filter((t) => t.status === 'doing')),
-        col('waiting', '待ち', open.filter((t) => t.status === 'waiting')),
         { ...col('done', '完了（直近7日）', []), tasks: done },
       ];
     }
@@ -202,7 +201,7 @@ export interface Bottleneck {
 
 /**
  * ほかを待たせていて、いま手を付けられるもの。自分も依存待ち（先にやるものが残っている）なら出さない——
- * 待っている分は、その先頭のタスクの連鎖に数える。状態が「待ち」（返事待ちなど）のものは後ろに回す
+ * 待っている分は、その先頭のタスクの連鎖に数える。待ちのノード（相手待ち・日付待ち）は手を付けられないので後ろに回す
  */
 export function bottlenecks(tasks: Task[]): Bottleneck[] {
   const open = tasks.filter((t) => isOpen(t.status));
@@ -236,11 +235,25 @@ export function bottlenecks(tasks: Task[]): Bottleneck[] {
     }))
     .sort(
       (a, b) =>
-        Number(a.task.status === 'waiting') - Number(b.task.status === 'waiting') ||
+        Number(isWait(a.task)) - Number(isWait(b.task)) ||
         b.downstream - a.downstream ||
         b.freed - a.freed ||
         byPriorityDue(a.task, b.task),
     );
+}
+
+/** 待ち（design 4-2b）: 未完了の相手待ち（見込み日の早い順・見込みなしは後ろ）→ 日付待ち（日付順）と、それぞれが止めている未完了 */
+export function waitList(tasks: Task[]): { wait: Task; blocks: Task[] }[] {
+  const open = tasks.filter((t) => isOpen(t.status));
+  return open
+    .filter(isWait)
+    .sort(
+      (a, b) =>
+        Number(a.kind === 'date') - Number(b.kind === 'date') ||
+        (a.waitDate ?? '9999-99-99').localeCompare(b.waitDate ?? '9999-99-99') ||
+        a.id - b.id,
+    )
+    .map((wait) => ({ wait, blocks: open.filter((t) => t.dependsOn.some((d) => d.id === wait.id)) }));
 }
 
 /** 直近の完了・中止を、終わった日ごとに（新しい日から） */
@@ -249,7 +262,8 @@ export function reviewDays(tasks: Task[], since: string): { date: string; tasks:
   const finishedAt = (t: Task) => (t.status === 'done' ? t.completedAt : t.updatedAt) ?? '';
   const groups = new Map<string, Task[]>();
   for (const t of tasks) {
-    if (isOpen(t.status)) continue;
+    // 待ちのノードの「来た」「その日になった」は、やったことではないので数えない
+    if (isOpen(t.status) || isWait(t)) continue;
     const day = finishedAt(t).slice(0, 10);
     if (day < since) continue;
     groups.set(day, [...(groups.get(day) ?? []), t]);

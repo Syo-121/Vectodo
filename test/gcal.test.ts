@@ -46,6 +46,9 @@ function task(p: Partial<Task> = {}): Task {
     dependsOn: [],
     blocked: false,
     children: { total: 0, done: 0 },
+    kind: 'task',
+    waitWho: null,
+    waitDate: null,
     ...p,
   };
 }

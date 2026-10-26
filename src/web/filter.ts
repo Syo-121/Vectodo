@@ -1,7 +1,7 @@
 // 一覧・ボードの絞り込み（design 7-10）。項目どうしは AND、同じ項目の中の複数選択は OR。
 // 画面に依存しない純粋関数だけを置く（test/filter.test.ts）。
 
-import { STATUS_LABEL, type Status } from '../shared/constants.ts';
+import { STATUS_LABEL, STATUSES, type Status } from '../shared/constants.ts';
 import { addDays, maxDate } from '../shared/dates.ts';
 import type { Category, Task } from '../shared/types.ts';
 
@@ -51,7 +51,8 @@ export function normalizeFilter(f: unknown): TaskFilter {
     due: DUE_OPTIONS.some(([v]) => v === o.due) ? o.due! : 'any',
     doDate: DO_OPTIONS.some(([v]) => v === o.doDate) ? o.doDate! : 'any',
     priorities: Array.isArray(o.priorities) ? o.priorities : [],
-    statuses: Array.isArray(o.statuses) ? o.statuses : [],
+    // 前の版の「待ち（waiting）」など、今は無い状態は落とす
+    statuses: Array.isArray(o.statuses) ? o.statuses.filter((x) => (STATUSES as readonly string[]).includes(x)) : [],
   };
 }
 

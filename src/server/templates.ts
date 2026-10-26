@@ -3,6 +3,7 @@
 
 import { addDays, diffDays, maxDate, type Clock } from '../shared/dates.ts';
 import type { TemplateApplyInput } from '../shared/schemas.ts';
+import { isWait } from '../shared/series.ts';
 import { defaultTitle, stripDatePrefix } from '../shared/templates.ts';
 import type { Task, TaskDetail, Template, TemplateBody, TemplateNode } from '../shared/types.ts';
 import { transaction, type DB } from './db.ts';
@@ -57,7 +58,7 @@ export class TemplateService {
 
   /**
    * 今あるタスクの形を覚える。子・孫・依存（中の2つをつなぐものだけ）・カテゴリ・優先度・見積・メモを写す。
-   * 中止した子（とその下）は入れない。状態・繰り返しは写さない。同じ名前があると、overwrite でなければ断る
+   * 中止した子（とその下）と、待ちのノード（相手・日付はその回ごとに違う・design 4-2b）は入れない。状態・繰り返しは写さない。同じ名前があると、overwrite でなければ断る
    */
   saveFromTask(taskId: number, name: string, overwrite = false): Template {
     const root = this.tasks.get(taskId);
@@ -81,7 +82,7 @@ export class TemplateService {
         dueTime: base && t.dueDate ? t.dueTime : null,
         doOffsets: base ? t.doDates.map((d) => ({ offset: diffDays(d.date, base), minutes: d.minutes })) : [],
         children: children
-          .filter((c) => c.status !== 'canceled')
+          .filter((c) => c.status !== 'canceled' && !isWait(c))
           .map((c) => node(c, this.tasks.get(c.id).childTasks)),
       };
     };

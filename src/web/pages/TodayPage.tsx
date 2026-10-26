@@ -1,6 +1,6 @@
 // 今日（design 7-3・4-10・4-11）: いちばん上に「次にやること」3件（なぜそれかの一言と、今日やる／明日のボタン）、
 // その下に「今日の流れ」（Google の予定と締切を1本の時間軸に並べ、このあとの空きを出す）と「その次に」（今日〜数日のうちに見ておくもの）、
-// 畳んだ「近いうちに（7日以内）」「待っているもの」「今日完了」。「次にやること」の下に目標の進み具合と［＋］（design 7-15）。
+// 「催促する？」（見込み日を過ぎた相手待ち・design 4-2b）、畳んだ「近いうちに（7日以内）」「待っているもの」「今日完了」。「次にやること」の下に目標の進み具合と［＋］（design 7-15）。
 // 並べ方はサーバが shared/next.ts の rankNext で決める（MCP の今日と同じ順）。右上は今日の分の時間と、このあとの空き。
 
 import { useQuery } from '@tanstack/react-query';
@@ -82,7 +82,8 @@ export function TodayPage() {
   const done = v.doneToday.length;
   // 子が全部終わった親（design 4-3）。つながっていないとき、前の版で保存した返事には無いので空として扱う
   const closable = v.closable ?? [];
-  const empty = v.ranked.length === 0 && v.waiting.length === 0 && closable.length === 0;
+  const nudge = v.nudge ?? [];
+  const empty = v.ranked.length === 0 && v.waiting.length === 0 && closable.length === 0 && nudge.length === 0;
 
   return (
     <div>
@@ -186,6 +187,25 @@ export function TodayPage() {
         </section>
       )}
 
+      {nudge.length > 0 && (
+        <section className="mt-6">
+          <h2 className={H2}>見込みを過ぎた待ち（{nudge.length}）</h2>
+          <div className={CARD}>
+            {nudge.map((t) => (
+              <TaskRow
+                key={t.id}
+                task={t}
+                today={today}
+                categories={categories}
+                showParent
+                note={<div className="mt-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">見込みの日を過ぎた。催促する？</div>}
+                actions={<NudgeButtons task={t} today={today} />}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
       {soon.length > 0 && (
         <Fold
           title="近いうちに（7日以内）"
@@ -211,7 +231,7 @@ export function TodayPage() {
       {v.waiting.length > 0 && (
         <Fold
           title="待っているもの"
-          summary={`${v.waiting.length} 件（待ち・依存待ち）`}
+          summary={`${v.waiting.length} 件（依存待ち）`}
           open={waitOpen}
           onToggle={() => setWaitOpen(!waitOpen)}
         >
@@ -236,6 +256,31 @@ export function TodayPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** 見込みを過ぎた相手待ち: 来た（完了）／見込みを3日のばす（催促したあと） */
+function NudgeButtons({ task: t, today }: { task: Task; today: string }) {
+  const write = useWrite((patch: { status?: 'done'; waitDate?: string }) => api.update(t.id, patch));
+  const later = addDays(today, 3);
+  const base = 'rounded-md border px-2.5 py-1 text-xs';
+  return (
+    <>
+      <button
+        type="button"
+        className={cx(base, 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300')}
+        onClick={() => write.mutate({ status: 'done' }, { onSuccess: () => toast(`${t.code} 来た`) })}
+      >
+        来た
+      </button>
+      <button
+        type="button"
+        className={cx(base, 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300')}
+        onClick={() => write.mutate({ waitDate: later }, { onSuccess: () => toast(`${t.code} の見込みを ${fmtMonthDay(later, today)} にした`) })}
+      >
+        見込みを3日のばす
+      </button>
+    </>
   );
 }
 
