@@ -2,7 +2,7 @@
 
 import { formatTaskCode } from '../shared/ids.ts';
 import { PRIORITY_LABEL, STATUS_LABEL, WAIT_LABEL, isOpen } from '../shared/schemas.ts';
-import { NEXT_COUNT, nextReason } from '../shared/next.ts';
+import { NEXT_KINDS, nextReason } from '../shared/next.ts';
 import { isContainer, isFinishedSeries, isWait } from '../shared/series.ts';
 import { waitedDays, waitLabel } from '../shared/waits.ts';
 import { anchorLabel, flatten, offsetLabel } from '../shared/templates.ts';
@@ -120,12 +120,22 @@ export function noteText(n: Note): string {
 export function todayText(v: TodayView, cats: Map<number, Category>): string {
   const section = (title: string, tasks: Task[], mark?: (t: Task) => string) =>
     tasks.length ? [`## ${title}（${tasks.length}）`, ...tasks.map((t) => `- ${mark?.(t) ?? ''}${taskLine(t, cats)}`)] : [];
-  const next = v.ranked.slice(0, NEXT_COUNT);
+  const next = v.ranked.filter((n) => NEXT_KINDS.includes(n.kind));
   const steps = new Map(Object.entries(v.steps).map(([id, codes]) => [Number(id), codes]));
+  const myTurn = v.myTurn ?? [];
   return [
     `今日: ${v.today}`,
     ...(next.length
-      ? [`## 次にやること（画面の「今日」の先頭と同じ順）`, ...next.map((n, i) => `${i + 1}. ${taskLine(n.task, cats)} ← ${nextReason(n, v.now)}`)]
+      ? [`## 次にやること（画面の「今日」と同じ順）`, ...next.map((n, i) => `${i + 1}. ${taskLine(n.task, cats)} ← ${nextReason(n, v.now)}`)]
+      : []),
+    ...(myTurn.length
+      ? [
+          `## Claude が待っている（本人の番）（${myTurn.length}）`,
+          ...myTurn.map(
+            (m) =>
+              `- ${taskLine(m.task, cats, undefined, v.today)}${m.blocks.length ? ` ← 止めている: ${m.blocks.map((b) => `${b.code} ${b.title}`).join('・')}` : ''}`,
+          ),
+        ]
       : []),
     ...section('期限切れ', v.overdue),
     ...section('今日やる', v.todo, (t) => ((t as Task & { carriedOver: boolean }).carriedOver ? '〔持ち越し〕' : '')),

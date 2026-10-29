@@ -6,7 +6,7 @@ import { WAIT_LABEL } from '../../shared/constants.ts';
 import { diffDays } from '../../shared/dates.ts';
 import { isWait } from '../../shared/series.ts';
 import type { Category, Task, TaskRef } from '../../shared/types.ts';
-import { firstBlocker, waitedDays, waitLabel } from '../../shared/waits.ts';
+import { firstBlocker, isSelfWait, waitedDays, waitLabel } from '../../shared/waits.ts';
 import { api, useWrite } from '../api.ts';
 import { useOpenTask } from '../nav.ts';
 import { toast } from '../toast.ts';
@@ -36,9 +36,9 @@ export function useToggleDone(t: Task) {
     write.mutate(next, {
       onSuccess: () => {
         if (!next) return;
-        // 待ちのノード（design 4-2b）は「来た」。かかった時間は聞かない
+        // 待ちのノード（design 4-2b）は「来た」（本人待ちは「済ませた」）。かかった時間は聞かない
         if (isWait(t)) {
-          toast(`${t.code} ${t.kind === 'party' ? '来た' : '済みにした'}`, 'info', [
+          toast(`${t.code} ${isSelfWait(t) ? '済ませた' : t.kind === 'party' ? '来た' : '済みにした'}`, 'info', [
             { label: '元に戻す', run: () => void api.update(t.id, { status: 'todo' }).then(refresh) },
           ]);
           return;

@@ -1,14 +1,15 @@
-// 今日（design 7-3・4-10・4-11）: いちばん上に「次にやること」3件（なぜそれかの一言と、今日やる／明日のボタン）、
-// その下に「今日の流れ」（Google の予定と締切を1本の時間軸に並べ、このあとの空きを出す）と「その次に」（今日〜数日のうちに見ておくもの）、
-// 「催促する？」（見込み日を過ぎた相手待ち・design 4-2b）、畳んだ「近いうちに（7日以内）」「待っているもの」「今日完了」。「次にやること」の下に目標の進み具合と［＋］（design 7-15）。
+// 今日（design 7-3・4-10・4-11）: いちばん上に「次にやること」（期限切れ・今日締切・今日やる日・締切が迫るものを急ぐ順に1本で。
+// なぜそれかの一言と、今日やる／明日のボタン）、その下に目標の進み具合と［＋］（design 7-15）、「今日の流れ」（Google の予定と締切を
+// 1本の時間軸に並べ、このあとの空きを出す）、「Claude が待っている」（本人待ちのノード）、「閉じる？」、「催促する？」（見込み日を過ぎた
+// 相手待ち・design 4-2b）、畳んだ「手が空いたら」（7日以内の締切・進行中・急がないけど優先度「高」）「待っているもの」「今日完了」。
 // 並べ方はサーバが shared/next.ts の rankNext で決める（MCP の今日と同じ順）。右上は今日の分の時間と、このあとの空き。
 
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { dayFlow, fmtClock } from '../../shared/flow.ts';
-import { duePassed, NEXT_COUNT, nextReason, TODAY_KINDS } from '../../shared/next.ts';
-import type { Category, NextItem, NextKind, Task } from '../../shared/types.ts';
+import { duePassed, NEXT_KINDS, nextReason } from '../../shared/next.ts';
+import type { Category, MyTurn, NextItem, NextKind, Task } from '../../shared/types.ts';
 import { api, useCategories, useGoalPlans, useGoals, useOverlay, useSettings, useToday, useWrite } from '../api.ts';
 import { GoalTodayRow } from '../components/GoalParts.tsx';
 import { planTask } from '../goalPlans.ts';
@@ -36,7 +37,7 @@ export function TodayPage() {
   const { data: v, isLoading } = useToday();
   const { data: cats = [] } = useCategories(true);
   const { data: settings } = useSettings();
-  const [soonOpen, setSoonOpen] = useLocalState('today.soonOpen', false);
+  const [spareOpen, setSpareOpen] = useLocalState('today.spareOpen', false);
   const [waitOpen, setWaitOpen] = useLocalState('today.waitOpen', false);
   const [showDone, setShowDone] = useState(false);
   const categories = new Map(cats.map((c) => [c.id, c]));
@@ -64,10 +65,12 @@ export function TodayPage() {
     dayEnd,
   });
   const clock = fmtClock(now);
-  const top = v.ranked.slice(0, NEXT_COUNT);
-  const rest = v.ranked.slice(NEXT_COUNT);
-  const todayRest = rest.filter((n) => TODAY_KINDS.includes(n.kind));
-  const soon = rest.filter((n) => n.kind === 'dueSoon');
+  const next = v.ranked.filter((n) => NEXT_KINDS.includes(n.kind));
+  // 手が空いたら: 7日以内の締切（日ごと）・進行中・急がないけど優先度「高」
+  const soon = v.ranked.filter((n) => n.kind === 'dueSoon');
+  const doing = v.ranked.filter((n) => n.kind === 'doing');
+  const important = v.ranked.filter((n) => n.kind === 'important');
+  const spare = soon.length + doing.length + important.length;
 
   // 今日の分の時間（その日の配分時間、無ければ見積）を、このあとの空き（Google につながっていなければ1日の容量）と比べる
   const share = v.ranked.filter((n) => TODAY_SHARE.includes(n.kind) || n.plannedToday);
@@ -83,7 +86,8 @@ export function TodayPage() {
   // 子が全部終わった親（design 4-3）。つながっていないとき、前の版で保存した返事には無いので空として扱う
   const closable = v.closable ?? [];
   const nudge = v.nudge ?? [];
-  const empty = v.ranked.length === 0 && v.waiting.length === 0 && closable.length === 0 && nudge.length === 0;
+  const myTurn = v.myTurn ?? [];
+  const empty = next.length === 0 && myTurn.length === 0 && v.waiting.length === 0 && closable.length === 0 && nudge.length === 0;
 
   return (
     <div>
@@ -106,9 +110,13 @@ export function TodayPage() {
       </PageHeader>
       <GcalWarning />
 
-      {empty && <p className="px-4 py-8 text-center text-sm text-zinc-400">今日やることはない。右下の＋から追加できる。</p>}
+      {empty && (
+        <p className="px-4 py-8 text-center text-sm text-zinc-400">
+          {spare > 0 ? '急ぐものはない。手が空いたら下から。' : '今日やることはない。右下の＋から追加できる。'}
+        </p>
+      )}
 
-      {top.length > 0 && (
+      {next.length > 0 && (
         <section className="mt-3">
           <h2 className={cx(H2, 'flex items-baseline')}>
             次にやること
@@ -119,7 +127,7 @@ export function TodayPage() {
             )}
           </h2>
           <div className={cx(CARD, 'border-indigo-200 dark:border-indigo-900')}>
-            {top.map((n) => (
+            {next.map((n) => (
               <NextRow key={n.task.id} n={n} today={today} now={clock} categories={categories} />
             ))}
           </div>
@@ -157,12 +165,12 @@ export function TodayPage() {
         />
       )}
 
-      {todayRest.length > 0 && (
+      {myTurn.length > 0 && (
         <section className="mt-6">
-          <h2 className={H2}>その次に（{todayRest.length}）</h2>
+          <h2 className={H2}>Claude が待っている（{myTurn.length}）</h2>
           <div className={CARD}>
-            {todayRest.map((n) => (
-              <NextRow key={n.task.id} n={n} today={today} now={clock} categories={categories} />
+            {myTurn.map((m) => (
+              <MyTurnRow key={m.task.id} m={m} today={today} categories={categories} />
             ))}
           </div>
         </section>
@@ -206,25 +214,48 @@ export function TodayPage() {
         </section>
       )}
 
-      {soon.length > 0 && (
+      {spare > 0 && (
         <Fold
-          title="近いうちに（7日以内）"
-          summary={daySummary(soon, today)}
-          open={soonOpen}
-          onToggle={() => setSoonOpen(!soonOpen)}
+          title="手が空いたら"
+          summary={[
+            soon.length > 0 && `近いうち ${daySummary(soon, today)}`,
+            doing.length > 0 && `進行中 ${doing.length}`,
+            important.length > 0 && `優先度「高」 ${important.length}`,
+          ]
+            .filter(Boolean)
+            .join('・')}
+          open={spareOpen}
+          onToggle={() => setSpareOpen(!spareOpen)}
         >
           {byDay(soon, today).map(([date, items]) => (
             <div key={date}>
-              <div className="border-b border-zinc-200/70 bg-zinc-50 px-3.5 py-1.5 text-xs text-zinc-500 first:rounded-t-xl dark:border-zinc-800 dark:bg-zinc-800/40">
+              <SubHead>
+                締切{' '}
                 {fmtDate(date, today) === fmtMonthDay(date, today)
                   ? fmtMonthDay(date, today)
                   : `${fmtDate(date, today)} ${fmtMonthDay(date, today)}`}
-              </div>
+              </SubHead>
               {items.map((n) => (
                 <NextRow key={n.task.id} n={n} today={today} now={clock} categories={categories} />
               ))}
             </div>
           ))}
+          {doing.length > 0 && (
+            <div>
+              <SubHead>手を付けている途中</SubHead>
+              {doing.map((n) => (
+                <NextRow key={n.task.id} n={n} today={today} now={clock} categories={categories} />
+              ))}
+            </div>
+          )}
+          {important.length > 0 && (
+            <div>
+              <SubHead>急がないけど優先度「高」</SubHead>
+              {important.map((n) => (
+                <NextRow key={n.task.id} n={n} today={today} now={clock} categories={categories} />
+              ))}
+            </div>
+          )}
         </Fold>
       )}
 
@@ -281,6 +312,44 @@ function NudgeButtons({ task: t, today }: { task: Task; today: string }) {
         見込みを3日のばす
       </button>
     </>
+  );
+}
+
+/** 本人待ちのノード: 何を止めているか（「〇〇」の続きを Claude が待っている）と［済ませた］ */
+function MyTurnRow({ m, today, categories }: { m: MyTurn; today: string; categories: Map<number, Category> }) {
+  const t = m.task;
+  const write = useWrite(() => api.update(t.id, { status: 'done' }));
+  const what = m.blocks.map((b) => `「${b.title}」`).join('・');
+  return (
+    <TaskRow
+      task={t}
+      today={today}
+      categories={categories}
+      showParent={m.blocks.length === 0}
+      note={
+        <div className="mt-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+          {what ? `${what}の続きを Claude が待っている` : 'Claude が待っている'}
+        </div>
+      }
+      actions={
+        <button
+          type="button"
+          className="rounded-md border border-emerald-500 bg-emerald-50 px-2.5 py-1 text-xs text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+          onClick={() => write.mutate(undefined, { onSuccess: () => toast(`${t.code} 済ませた`) })}
+        >
+          済ませた
+        </button>
+      }
+    />
+  );
+}
+
+/** 畳んだ節の中の小見出し */
+function SubHead({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="border-b border-zinc-200/70 bg-zinc-50 px-3.5 py-1.5 text-xs text-zinc-500 first:rounded-t-xl dark:border-zinc-800 dark:bg-zinc-800/40">
+      {children}
+    </div>
   );
 }
 
