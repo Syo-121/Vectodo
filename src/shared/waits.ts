@@ -29,6 +29,14 @@ export function waitLabel(w: WaitLike, today?: string): string {
   return w.title;
 }
 
+/** 本人待ちと見なす相手待ちの相手 */
+const SELF_NAMES = ['本人', '自分'];
+
+/** 相手待ちで、相手が本人（AI に任せた作業が、こちらの番で止まっている・design 4-10） */
+export function isSelfWait(w: Pick<WaitLike, 'kind' | 'waitWho'>): boolean {
+  return w.kind === 'party' && w.waitWho !== null && SELF_NAMES.includes(w.waitWho.trim());
+}
+
 /** 待ち始めてからの日数（待ち始め＝作った日） */
 export function waitedDays(createdAt: string, today: string): number {
   return Math.max(0, diffDays(today, createdAt.slice(0, 10)));

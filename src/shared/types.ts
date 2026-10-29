@@ -84,8 +84,10 @@ export interface TodayView {
   todo: (Task & { carriedOver: boolean })[];
   dueSoon: Task[];
   doneToday: Task[];
-  /** 着手できるものを「次にやる順」に並べたもの（design 4-10）。先頭3件が「次にやること」 */
+  /** 着手できるものを「次にやる順」に並べたもの（design 4-10）。段が NEXT_KINDS のものが「次にやること」、残りは「手が空いたら」 */
   ranked: NextItem[];
+  /** 本人待ちのノード（相手待ちで相手が本人）と、それが止めているタスク（「Claude が待っている」・design 4-10） */
+  myTurn: MyTurn[];
   /** 依存待ちで、7日以内に締切があるか、やる日が今日までのもの */
   waiting: Task[];
   /** 見込み日を過ぎた相手待ち（「催促する？」・design 4-2b）。見込み日の古い順 */
@@ -102,8 +104,15 @@ export interface TodayView {
   steps: Record<number, string[]>;
 }
 
-/** 「次にやること」の段（design 4-10）。上ほど先 */
-export type NextKind = 'overdue' | 'dueToday' | 'doing' | 'doToday' | 'atRisk' | 'dueSoon' | 'important';
+/** 「次にやること」の段（design 4-10）。並びは next.ts の NEXT_ORDER */
+export type NextKind = 'overdue' | 'dueToday' | 'doToday' | 'atRisk' | 'dueSoon' | 'doing' | 'important';
+
+/** 本人待ちのノードと、それが止めているタスク（design 4-10） */
+export interface MyTurn {
+  task: Task;
+  /** このノードが止めているタスク（ふつうは AI に任せた作業のタスク） */
+  blocks: { id: number; code: string; title: string }[];
+}
 
 export interface NextItem {
   task: Task;

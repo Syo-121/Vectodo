@@ -12,7 +12,7 @@ import {
   type TaskPatchInput,
 } from '../shared/schemas.ts';
 import { TOP_SERIES_TITLE, type TaskKind } from '../shared/constants.ts';
-import { overdueWaits, rankNext, waitingSoon } from '../shared/next.ts';
+import { myTurn, overdueWaits, rankNext, waitingSoon } from '../shared/next.ts';
 import { askToClose, isContainer, isFinishedSeries, isWait, nextSteps } from '../shared/series.ts';
 import type {
   Recurrence,
@@ -172,6 +172,7 @@ export class TaskService {
       dueSoon: [],
       doneToday: [],
       ranked: rankNext(open, today),
+      myTurn: myTurn(open),
       waiting: waitingSoon(open, today),
       nudge: overdueWaits(open, today),
       deadlines: open

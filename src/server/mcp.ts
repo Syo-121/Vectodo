@@ -88,7 +88,7 @@ export function createMcpServer(s: Services): McpServer {
     'list_tasks',
     {
       description:
-        'タスクの一覧。view=today は「次にやること・期限切れ・今日やる（持ち越し含む）・締切間近7日・シリーズの締切・相手待ちの見込みを過ぎた（催促する？）・子が全部終わった親（閉じる？）・今日完了」、all は未完了の全件（include_done で完了・中止も）、inbox はタイトルだけで入った未整理のもの。子が残っている親は「シリーズ 0/7 次:T-155」（次＝いま着手できる子）と出る——親はまとめ役で、やることは子のほう。待ちのノードは「相手待ち 運営: 許可 見込み… 待ちN日」「日付待ち」と出る（list_waits も）。',
+        'タスクの一覧。view=today は「次にやること（期限切れ・今日締切・今日やる日・締切が迫るものを急ぐ順に。進行中なだけでは入らない）・Claude が待っている（相手待ちで相手が「本人」のノード＝本人の番）・期限切れ・今日やる（持ち越し含む）・締切間近7日・シリーズの締切・相手待ちの見込みを過ぎた（催促する？）・子が全部終わった親（閉じる？）・今日完了」、all は未完了の全件（include_done で完了・中止も）、inbox はタイトルだけで入った未整理のもの。子が残っている親は「シリーズ 0/7 次:T-155」（次＝いま着手できる子）と出る——親はまとめ役で、やることは子のほう。待ちのノードは「相手待ち 運営: 許可 見込み… 待ちN日」「日付待ち」と出る（list_waits も）。',
       inputSchema: {
         view: z.enum(['today', 'all', 'inbox']).default('today'),
         category: zCategoryRef.optional(),
@@ -211,7 +211,7 @@ export function createMcpServer(s: Services): McpServer {
     'add_wait',
     {
       description:
-        '待ちのノードを作って、止めるタスクにつなぐ（状態「待ち」の代わり）。kind=party は相手待ち（who＝相手・date＝見込み日。来たら update_task で status=done）、kind=date は日付待ち（date＝その日からできる。その日になったら自動で完了）。親とカテゴリは、省くと blocks の最初のタスクと同じにする（同じシリーズの図に出る）。見込み日を過ぎた相手待ちは list_tasks の今日に「催促する？」で出る。',
+        '待ちのノードを作って、止めるタスクにつなぐ（状態「待ち」の代わり）。kind=party は相手待ち（who＝相手・date＝見込み日。来たら update_task で status=done）、kind=date は日付待ち（date＝その日からできる。その日になったら自動で完了）。親とカテゴリは、省くと blocks の最初のタスクと同じにする（同じシリーズの図に出る）。見込み日を過ぎた相手待ちは list_tasks の今日に「催促する？」で出る。AI の作業が本人の作業（確認・本人の端末での操作など）待ちで止まるときは who="本人"・title＝本人にやってもらうこと にする——今日の「Claude が待っている」に出る（催促には出ない）。',
       inputSchema: {
         kind: z.enum(['party', 'date']),
         blocks: z.array(zRef).min(1).describe('この待ちが終わるまで着手できないタスクの番号'),
@@ -222,7 +222,7 @@ export function createMcpServer(s: Services): McpServer {
           .max(500)
           .optional()
           .describe('何を待つか（例: "Discord の許可"）。相手待ちでは必須、日付待ちは省くと「11/1 になるまで」'),
-        who: z.string().trim().max(100).optional().describe('相手待ちの相手（例: "運営"）'),
+        who: z.string().trim().max(100).optional().describe('相手待ちの相手（例: "運営"。AI の作業が本人待ちなら "本人"）'),
         date: zDate.optional().describe('相手待ち＝見込み日・日付待ち＝その日（必須）'),
         parent: zRef.nullable().optional().describe('親タスクの番号（省くと blocks の最初のタスクの親）'),
         notes: z.string().optional(),
