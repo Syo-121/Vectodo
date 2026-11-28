@@ -51,6 +51,17 @@ export const ESTIMATES: [number, string][] = [
   [480, '1日+'],
 ];
 
+/**
+ * 選択肢に無い値（時間割で伸ばした 1h30m など）が入っていれば、その値も大きさの順に差し込む。
+ * プルダウンは、選択肢に無い値だと先頭（「時間」＝未設定）に見えてしまうため
+ */
+export function withCurrent(options: [number | null, string][], current: number | null): [number | null, string][] {
+  if (current === null || options.some(([m]) => m === current)) return options;
+  const i = options.findIndex(([m]) => m !== null && m > current);
+  const item: [number, string] = [current, fmtMin(current)];
+  return i === -1 ? [...options, item] : [...options.slice(0, i), item, ...options.slice(i)];
+}
+
 export const PRIORITY_RING: Record<number, string> = {
   1: 'border-red-500',
   2: 'border-amber-500',
