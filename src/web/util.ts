@@ -40,7 +40,9 @@ export function fmtSpan(m: number): string {
   return h === 0 ? `${m}m` : m % 60 === 0 ? `${h}h` : `${h}h${m % 60}m`;
 }
 
+/** 時間の選択肢（見積・やる日ごとの時間・置く長さ・かかった時間で同じ並び） */
 export const ESTIMATES: [number, string][] = [
+  [5, '5m'],
   [15, '15m'],
   [30, '30m'],
   [60, '1h'],

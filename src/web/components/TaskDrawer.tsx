@@ -16,6 +16,7 @@ import { useOpenTask, useOpenTaskId } from '../nav.ts';
 import { toast } from '../toast.ts';
 import { addDays, clientToday, cx, ESTIMATES, fmtMin } from '../util.ts';
 import { DatePicker } from './DatePicker.tsx';
+import { MinutesPicker } from './MinutesPicker.tsx';
 import { TaskPicker } from './TaskPicker.tsx';
 import { TaskRow } from './TaskRow.tsx';
 import { WaitForm } from './WaitForm.tsx';
@@ -75,6 +76,16 @@ const labelCls = 'mb-2 text-xs font-medium text-zinc-500 dark:text-zinc-400';
 const inputCls =
   'rounded-md border border-zinc-300 bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-indigo-500 dark:border-zinc-700';
 
+/** 詳細の選択肢のボタン（Seg と見積・かかった時間の MinutesPicker で同じ） */
+function segCls(active: boolean) {
+  return cx(
+    'rounded-md border px-2.5 py-1.5 text-sm',
+    active
+      ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+      : 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300',
+  );
+}
+
 function Seg<T extends string | number | null>({
   value,
   options,
@@ -91,12 +102,7 @@ function Seg<T extends string | number | null>({
           key={String(v)}
           type="button"
           onClick={() => onChange(v)}
-          className={cx(
-            'rounded-md border px-2.5 py-1.5 text-sm',
-            v === value
-              ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
-              : 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300',
-          )}
+          className={segCls(v === value)}
         >
           {label}
         </button>
@@ -239,10 +245,11 @@ function Detail({ id }: { id: number }) {
 
           <div className={sectionCls}>
             <div className={labelCls}>見積{t.estimateMin ? `（${fmtMin(t.estimateMin)}）` : ''}</div>
-            <Seg<number | null>
+            <MinutesPicker
               value={t.estimateMin}
               options={[[null, '－'], ...ESTIMATES]}
               onChange={(estimateMin) => update.mutate({ estimateMin })}
+              chipCls={segCls}
             />
           </div>
 
@@ -251,10 +258,11 @@ function Detail({ id }: { id: number }) {
               <div className={labelCls}>
                 かかった時間{t.actualMin ? `（${fmtMin(t.actualMin)}${t.estimateMin ? `・見積 ${fmtMin(t.estimateMin)}` : ''}）` : ''}
               </div>
-              <Seg<number | null>
+              <MinutesPicker
                 value={t.actualMin}
-                options={[[null, '－'], [5, '5m'], ...ESTIMATES]}
+                options={[[null, '－'], ...ESTIMATES]}
                 onChange={(actualMin) => update.mutate({ actualMin })}
+                chipCls={segCls}
               />
             </div>
           )}

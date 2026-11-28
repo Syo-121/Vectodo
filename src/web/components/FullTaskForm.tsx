@@ -14,6 +14,7 @@ import { sendOrQueue } from '../outbox.ts';
 import { toast } from '../toast.ts';
 import { addDays, clientToday, cx, ESTIMATES, fmtMin } from '../util.ts';
 import { DatePicker } from './DatePicker.tsx';
+import { MinutesPicker } from './MinutesPicker.tsx';
 import { Buttons, chip } from './SheetParts.tsx';
 import { TaskPicker } from './TaskPicker.tsx';
 
@@ -271,13 +272,7 @@ export function FullTaskForm({ categories, onClose }: { categories: Category[]; 
 
       <div className={rowCls}>
         <div className={labelCls}>見積{estimate ? `（${fmtMin(estimate)}）` : ''}</div>
-        <div className="flex flex-wrap gap-1.5">
-          {([[null, '－'], ...ESTIMATES] as [number | null, string][]).map(([v, label]) => (
-            <button key={String(v)} type="button" className={chip(estimate === v)} onClick={() => setEstimate(v)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <MinutesPicker value={estimate} options={[[null, '－'], ...ESTIMATES]} onChange={setEstimate} chipCls={chip} live />
       </div>
 
       <div className={rowCls}>
