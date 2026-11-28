@@ -14,7 +14,7 @@ import { waitedDays, waitLabel } from '../../shared/waits.ts';
 import { api, ApiError, useCategories, useTask, useWrite } from '../api.ts';
 import { useOpenTask, useOpenTaskId } from '../nav.ts';
 import { toast } from '../toast.ts';
-import { addDays, clientToday, cx, ESTIMATES, fmtMin } from '../util.ts';
+import { addDays, clientToday, cx, ESTIMATES, fmtMin, withCurrent } from '../util.ts';
 import { DatePicker } from './DatePicker.tsx';
 import { MinutesPicker } from './MinutesPicker.tsx';
 import { TaskPicker } from './TaskPicker.tsx';
@@ -384,7 +384,7 @@ function DoDatesEditor({ task }: { task: TaskDetail }) {
             }
             className={inputCls}
           >
-            {MINUTES.map(([m, label]) => (
+            {withCurrent(MINUTES, d.minutes).map(([m, label]) => (
               <option key={String(m)} value={m ?? ''}>
                 {label}
               </option>
